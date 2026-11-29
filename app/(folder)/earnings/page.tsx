@@ -48,7 +48,9 @@ export default function EarningsPage() {
   const [summary, setSummary] = useState<EarningsSummary | null>(null);
   const [accountName, setAccountName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
-  const [bankCode, setBankCode] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [savedBank, setSavedBank] = useState<{ bank_name: string; account_last4: string } | null>(null);
+  const [banks, setBanks] = useState<{ name: string }[]>([]);
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -68,8 +70,13 @@ export default function EarningsPage() {
 
   useEffect(() => {
     void load();
-    api<{ account_name?: string }>("/payments/payout-destination")
-      .then((value) => setAccountName(value.account_name || ""))
+    api<{ account_name?: string; bank_name?: string; account_last4?: string }>("/payments/payout-destination")
+      .then((value) => {
+        setAccountName(value.account_name || "");
+        if (value.bank_name && value.account_last4) {
+          setSavedBank({ bank_name: value.bank_name, account_last4: value.account_last4 });
+        }
+      })
       .catch(() => undefined);
   }, []);
 
@@ -79,9 +86,10 @@ export default function EarningsPage() {
     try {
       await api("/payments/payout-destination", {
         method: "PUT",
-        body: JSON.stringify({ account_name: accountName, account_number: accountNumber, bank_code: bankCode }),
+        body: JSON.stringify({ account_name: accountName, account_number: accountNumber, bank_name: bankName }),
       });
       toast.success("Payout destination saved");
+      setSavedBank({ bank_name: bankName, account_last4: accountNumber.slice(-4) });
       setAccountNumber("");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save bank details");
@@ -161,9 +169,23 @@ export default function EarningsPage() {
           <CardHeader><CardTitle>Payout bank account</CardTitle></CardHeader>
           <CardContent>
             <form onSubmit={saveBank} className="space-y-3">
+              {savedBank && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Current destination: <strong>{savedBank.bank_name}</strong> · account ending in <strong>{savedBank.account_last4}</strong></p>}
               <Field label="Account name"><Input required value={accountName} onChange={(event) => setAccountName(event.target.value)} /></Field>
               <Field label="Account number"><Input required minLength={8} maxLength={12} value={accountNumber} onChange={(event) => setAccountNumber(event.target.value)} /></Field>
-              <Field label="Bank code"><Input required value={bankCode} onChange={(event) => setBankCode(event.target.value)} placeholder="Bank code" /></Field>
+              <Field label="Bank name">
+                <select
+                  required
+                  value={bankName}
+                  onChange={(event) => setBankName(event.target.value)}
+                  className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#1769D2] focus:ring-2 focus:ring-[#1769D2]/15"
+                >
+                  <option value="">Select your bank</option>
+                  {banks.map((bank) => (
+                    <option key={bank.name} value={bank.name}>{bank.name}</option>
+                  ))}
+                </select>
+                {!banks.length && <p className="mt-1 text-xs text-slate-500">Bank directory is unavailable. Refresh the page to try again.</p>}
+              </Field>
               <Button disabled={busy}>Save payout destination</Button>
             </form>
           </CardContent>

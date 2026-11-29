@@ -1,6 +1,8 @@
 import Link from "next/link";
 
 const CONTACT_NUMBER = "+2347010163875";
+const CONTACT_EMAIL = "hello@tutova.ng";
+const CONTACT_ADDRESS = "31 Mdumere Street, by Christ Church Road, Owerri, Imo State, Nigeria";
 const WHATSAPP_URL =
   "https://wa.me/2347010163875?text=Hello%20Tutova%2C%20I%20would%20like%20to%20make%20an%20enquiry.";
 
@@ -168,6 +170,25 @@ export function SiteFooter() {
                   <span className="font-semibold">+234 701 016 3875</span>
                 </span>
               </a>
+
+              <a
+                href={`mailto:${CONTACT_EMAIL}`}
+                className="group inline-flex items-center gap-3 text-sm text-blue-100/75 transition hover:text-[#65DED0]"
+                aria-label="Email Tutova"
+              >
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04]">✉</span>
+                <span>
+                  <span className="block text-xs text-blue-100/45">Email us</span>
+                  <span className="font-semibold">{CONTACT_EMAIL}</span>
+                </span>
+              </a>
+              <div className="flex items-start gap-3 text-sm text-blue-100/75">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04]">⌖</span>
+                <span>
+                  <span className="block text-xs text-blue-100/45">Visit us</span>
+                  <span className="font-semibold leading-6">{CONTACT_ADDRESS}</span>
+                </span>
+              </div>
 
               <a
                 href={WHATSAPP_URL}

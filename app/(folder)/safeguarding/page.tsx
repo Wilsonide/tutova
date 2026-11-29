@@ -281,7 +281,7 @@ export default function SafeguardingPage() {
             <CardContent className="space-y-2">
               <p className="text-sm font-semibold text-slate-900">Tutova</p>
               <p className="text-sm leading-6 text-slate-600">
-                [Insert official head office address]
+                31 Mdumere Street, by Christ Church Road, Owerri, Imo State, Nigeria
               </p>
               <p className="text-xs text-slate-500">Nigeria</p>
             </CardContent>

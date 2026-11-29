@@ -26,7 +26,7 @@ import {
 
 import { Brand } from "@/components/brand";
 import { useAuth } from "@/components/providers";
-import { getMyTutorVerification } from "@/lib/api";
+import { api, getMyTutorVerification } from "@/lib/api";
 import { toast } from "sonner";
 
 const learnerNav = [
@@ -107,6 +107,7 @@ export function AppShell({
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
 
   const [verificationStatus, setVerificationStatus] = useState<string | null>(
     null,
@@ -196,6 +197,31 @@ export function AppShell({
     router,
   ]);
 
+  async function resendEmailConfirmation() {
+    if (resendingEmail) return;
+    setResendingEmail(true);
+    try {
+      const result = await api<{ message: string }>("/auth/resend-verification", { method: "POST" });
+      toast.success(result.message || "Confirmation email sent.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not resend the confirmation email.");
+    } finally {
+      setResendingEmail(false);
+    }
+  }
+
+  const emailConfirmationBanner = user && !user.is_email_verified ? (
+    <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="text-sm font-semibold text-amber-950">Confirm your email address</p>
+        <p className="mt-1 text-sm text-amber-800">We sent a confirmation link to {user.email}. Check your inbox or request another email.</p>
+      </div>
+      <button type="button" onClick={resendEmailConfirmation} disabled={resendingEmail} className="shrink-0 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60">
+        {resendingEmail ? "Sending…" : "Resend confirmation"}
+      </button>
+    </div>
+  ) : null;
+
   // Authentication loading state.
   if (loading || !user) {
     return (
@@ -258,6 +284,7 @@ export function AppShell({
               )}
             </div>
 
+            {emailConfirmationBanner}
             {children}
           </div>
         </main>
@@ -493,6 +520,7 @@ export function AppShell({
             )}
           </div>
 
+          {emailConfirmationBanner}
           {children}
         </main>
       </div>

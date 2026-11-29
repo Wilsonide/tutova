@@ -27,6 +27,8 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  RotateCcw,
+  RotateCw,
   Video,
   X,
 } from "lucide-react";
@@ -1036,6 +1038,12 @@ export default function TutorOnboardingPage() {
   const [profilePictureUrl, setProfilePictureUrl] = useState<string | null>(
     null,
   );
+  const [pictureDraft, setPictureDraft] = useState<File | null>(null);
+  const [pictureDraftUrl, setPictureDraftUrl] = useState<string | null>(null);
+  const [pictureZoom, setPictureZoom] = useState(1);
+  const [pictureRotation, setPictureRotation] = useState(0);
+  const [pictureChecks, setPictureChecks] = useState([false, false, false]);
+
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [identityDocumentName, setIdentityDocumentName] = useState<
     string | null
@@ -1057,6 +1065,7 @@ export default function TutorOnboardingPage() {
     null,
   );
   const [referees, setReferees] = useState<TutorReferee[]>([]);
+  const [refereeInvitationsSent, setRefereeInvitationsSent] = useState(false);
   const [updatingRefereeEmailId, setUpdatingRefereeEmailId] = useState<
     string | null
   >(null);
@@ -1064,6 +1073,11 @@ export default function TutorOnboardingPage() {
     { ...EMPTY_REFEREE },
     { ...EMPTY_REFEREE },
   ]);
+  const [submitConfirmationOpen, setSubmitConfirmationOpen] = useState(false);
+  const [editingReferee, setEditingReferee] = useState<TutorReferee | null>(
+    null,
+  );
+  const [refereeEmailDraft, setRefereeEmailDraft] = useState("");
 
   const pictureInputRef = useRef<HTMLInputElement>(null);
 
@@ -1104,8 +1118,9 @@ export default function TutorOnboardingPage() {
   );
 
   const invitationsDispatched =
+    refereeInvitationsSent ||
     referees.filter((referee) => Boolean(referee.invitation_sent_at)).length >=
-    2;
+      2;
   const consentedRefereeCount = referees.filter(
     (referee) => referee.status === "CONSENTED",
   ).length;
@@ -1853,14 +1868,11 @@ export default function TutorOnboardingPage() {
   async function handleProfilePicture(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-
     if (!file) return;
-
     if (!exists) {
       toast.error("Create your tutor profile before uploading a picture.");
       return;
     }
-
     if (
       !validateFile(
         file,
@@ -1868,29 +1880,89 @@ export default function TutorOnboardingPage() {
         5 * 1024 * 1024,
         "profile picture",
       )
-    ) {
+    )
       return;
-    }
+    if (pictureDraftUrl) URL.revokeObjectURL(pictureDraftUrl);
+    setPictureDraft(file);
+    setPictureDraftUrl(URL.createObjectURL(file));
+    setPictureZoom(1);
+    setPictureRotation(0);
+    setPictureChecks([false, false, false]);
+  }
 
+  function cancelPictureDraft() {
+    if (pictureDraftUrl) URL.revokeObjectURL(pictureDraftUrl);
+    setPictureDraft(null);
+    setPictureDraftUrl(null);
+    setPictureZoom(1);
+    setPictureRotation(0);
+    setPictureChecks([false, false, false]);
+  }
+
+  async function confirmProfilePicture() {
+    if (!pictureDraft || !pictureDraftUrl || !pictureChecks.every(Boolean))
+      return;
+    startUpload("picture");
     try {
+      const image = new Image();
+      image.src = pictureDraftUrl;
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("Could not read this image."));
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 512;
+      const context = canvas.getContext("2d");
+      if (!context)
+        throw new Error("Your browser could not prepare this image.");
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, 512, 512);
+      context.translate(256, 256);
+      context.rotate((pictureRotation * Math.PI) / 180);
+      const radians = (pictureRotation * Math.PI) / 180;
+      const rotatedWidth =
+        Math.abs(image.width * Math.cos(radians)) +
+        Math.abs(image.height * Math.sin(radians));
+      const rotatedHeight =
+        Math.abs(image.width * Math.sin(radians)) +
+        Math.abs(image.height * Math.cos(radians));
+      const scale =
+        Math.max(512 / rotatedWidth, 512 / rotatedHeight) * pictureZoom;
+      context.scale(scale, scale);
+      context.drawImage(image, -image.width / 2, -image.height / 2);
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (value) =>
+            value
+              ? resolve(value)
+              : reject(new Error("Could not prepare the cropped image.")),
+          "image/jpeg",
+          0.92,
+        );
+      });
+      const croppedFile = new File([blob], "tutova-profile-picture.jpg", {
+        type: "image/jpeg",
+      });
       const response = await uploadFile(
         "/tutors/profile/picture",
-        file,
+        croppedFile,
         "picture",
       );
-
-      if (response.profile_picture_url) {
+      if (response.profile_picture_url)
         setProfilePictureUrl(response.profile_picture_url);
-      } else {
+      else {
         const profile = await api<TutorProfile>("/tutors/profile");
         setProfilePictureUrl(profile.profile_picture_url ?? null);
       }
-
+      cancelPictureDraft();
       toast.success("Profile picture uploaded.");
     } catch (error) {
       toast.error(
         getErrorMessage(error, "Could not upload your profile picture."),
       );
+    } finally {
+      finishUpload("picture");
     }
   }
 
@@ -2472,9 +2544,7 @@ export default function TutorOnboardingPage() {
   /* Step 2: Submit verification                                              */
   /* ------------------------------------------------------------------------ */
 
-  async function submitVerification(event?: FormEvent<HTMLFormElement>) {
-    event?.preventDefault();
-
+  function submitVerification() {
     if (!exists) {
       toast.error("Create your tutor profile in Step 1 first.");
       setCurrentStep(1);
@@ -2483,20 +2553,66 @@ export default function TutorOnboardingPage() {
 
     if (!acceptNda) {
       toast.error("You must accept the tutor NDA before submitting.");
+      setCurrentStep(2);
       return;
     }
 
     if (!invitationsDispatched) {
-      toast.error(
-        "Send referee invitations to at least two referees before submitting verification.",
+      if (
+        refereeDrafts.length < 2 ||
+        refereeDrafts.some(
+          (item) =>
+            !item.full_name.trim() ||
+            !item.email.trim() ||
+            !item.job_title.trim() ||
+            !item.relationship_to_tutor.trim(),
+        )
+      ) {
+        toast.error(
+          "Enter the full name, email, job title and relationship for at least two referees.",
+        );
+        return;
+      }
+      const emails = refereeDrafts.map((item) =>
+        item.email.trim().toLowerCase(),
       );
-      setCurrentStep(3);
+      if (new Set(emails).size !== emails.length) {
+        toast.error("Each referee must have a different email address.");
+        return;
+      }
+      if (
+        refereeDrafts.some(
+          (item) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.email.trim()),
+        )
+      ) {
+        toast.error("Enter a valid email address for each referee.");
+        return;
+      }
+      setSubmitConfirmationOpen(true);
       return;
     }
 
-    setBusy(true);
+    void completeVerificationSubmission(false);
+  }
 
+  async function completeVerificationSubmission(sendInvitations: boolean) {
+    setBusy(true);
     try {
+      if (sendInvitations) {
+        const result = await api<TutorReferee[]>(
+          "/verification/tutor/referees",
+          {
+            method: "POST",
+            body: JSON.stringify({ referees: refereeDrafts }),
+          },
+        );
+        setReferees(result);
+        setRefereeInvitationsSent(true);
+        // Invitations are now sent. Close the confirmation so a retry after a
+        // later submission error does not send duplicate referee invitations.
+        setSubmitConfirmationOpen(false);
+      }
+
       const response = await api<VerificationResponse>(
         "/verification/tutor/submit",
         {
@@ -2510,6 +2626,7 @@ export default function TutorOnboardingPage() {
 
       setVerification(response);
       setStage2Completed(true);
+      setSubmitConfirmationOpen(false);
       try {
         await api("/tutors/profile/draft", { method: "DELETE" });
         setDraftReady(false);
@@ -2518,94 +2635,42 @@ export default function TutorOnboardingPage() {
       }
       setAcceptNda(false);
       toast.success("Your verification has been submitted for review.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       toast.error(
-        getErrorMessage(error, "Could not submit your verification."),
+        getErrorMessage(
+          error,
+          sendInvitations
+            ? "Could not send referee invitations or submit your verification."
+            : "Could not submit your verification.",
+        ),
       );
     } finally {
       setBusy(false);
     }
   }
 
-  async function inviteReferees(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (
-      refereeDrafts.length < 2 ||
-      refereeDrafts.some(
-        (item) =>
-          !item.full_name.trim() ||
-          !item.email.trim() ||
-          !item.job_title.trim() ||
-          !item.relationship_to_tutor.trim(),
-      )
-    ) {
-      toast.error(
-        "Enter the full name, email, job title and relationship for at least two referees.",
-      );
-      return;
-    }
-    const emails = refereeDrafts.map((item) => item.email.trim().toLowerCase());
-    if (new Set(emails).size !== emails.length) {
-      toast.error("Each referee must have a different email address.");
-      return;
-    }
-
-    const refereeSummary = refereeDrafts
-      .map(
-        (item, index) =>
-          `${index + 1}. ${item.full_name.trim()}\n   Email: ${item.email.trim()}\n   Occupation: ${item.job_title.trim()}\n   Relationship: ${item.relationship_to_tutor.trim()}`,
-      )
-      .join("\n\n");
-    const confirmed = window.confirm(
-      `Please cross-check every referee detail before sending.\n\n` +
-        `${refereeSummary}\n\n` +
-        `Referee invitations will be sent to these exact email addresses. ` +
-        `If an address is incorrect, choose Cancel and edit it first. ` +
-        `Continue and send the invitations?`,
-    );
-    if (!confirmed) return;
-
-    setBusy(true);
-    try {
-      const result = await api<TutorReferee[]>("/verification/tutor/referees", {
-        method: "POST",
-        body: JSON.stringify({ referees: refereeDrafts }),
-      });
-      setReferees(result);
-      toast.success("Referee consent invitations have been sent.");
-    } catch (error) {
-      toast.error(
-        getErrorMessage(error, "Could not send referee invitations."),
-      );
-    } finally {
-      setBusy(false);
-    }
+  function correctRefereeEmail(referee: TutorReferee) {
+    setEditingReferee(referee);
+    setRefereeEmailDraft(referee.email);
   }
 
-  async function correctRefereeEmail(referee: TutorReferee) {
-    const nextEmail = window.prompt(
-      `Enter the correct email address for ${referee.full_name}:`,
-      referee.email,
-    );
-    if (nextEmail === null) return;
-    const normalizedEmail = nextEmail.trim().toLowerCase();
-    if (!normalizedEmail || normalizedEmail === referee.email.toLowerCase())
-      return;
+  async function saveCorrectedRefereeEmail() {
+    if (!editingReferee) return;
+    const normalizedEmail = refereeEmailDraft.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       toast.error("Enter a valid email address.");
       return;
     }
-    if (
-      !window.confirm(
-        `Send a new referee consent invitation to ${normalizedEmail}? The previous link will be invalidated. If the referee has already responded, that response will be retained in Tutova's audit history and a new response will be required.`,
-      )
-    )
+    if (normalizedEmail === editingReferee.email.toLowerCase()) {
+      setEditingReferee(null);
       return;
+    }
 
-    setUpdatingRefereeEmailId(referee.id);
+    setUpdatingRefereeEmailId(editingReferee.id);
     try {
       const updated = await api<TutorReferee>(
-        `/verification/tutor/referees/${referee.id}/email`,
+        `/verification/tutor/referees/${editingReferee.id}/email`,
         { method: "PATCH", body: JSON.stringify({ email: normalizedEmail }) },
       );
       setReferees((current) => {
@@ -2614,6 +2679,7 @@ export default function TutorOnboardingPage() {
           ? current.map((item) => (item.id === updated.id ? updated : item))
           : [...current, updated];
       });
+      setEditingReferee(null);
       toast.success(
         `A fresh consent invitation has been sent to ${updated.email}.`,
       );
@@ -2675,6 +2741,85 @@ export default function TutorOnboardingPage() {
                   : "Your progress is saved automatically."}
             </p>
           </div>
+          {verificationStatus !== "NOT_SUBMITTED" && (
+            <Card
+              className={`overflow-hidden border shadow-sm ${
+                verificationStatus === "APPROVED"
+                  ? "border-emerald-200 bg-emerald-50/70"
+                  : verificationStatus === "PENDING_REVIEW"
+                    ? "border-blue-200 bg-blue-50/70"
+                    : "border-amber-200 bg-amber-50/70"
+              }`}
+            >
+              <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span
+                    className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                      verificationStatus === "APPROVED"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : verificationStatus === "PENDING_REVIEW"
+                          ? "bg-blue-100 text-blue-700"
+                          : "bg-amber-100 text-amber-700"
+                    }`}
+                  >
+                    {verificationStatus === "APPROVED" ? (
+                      <CheckCircle2 size={21} />
+                    ) : verificationStatus === "PENDING_REVIEW" ? (
+                      <Loader2 size={20} />
+                    ) : (
+                      <AlertTriangle size={21} />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-semibold text-[#102A56]">
+                        {verificationStatus === "APPROVED"
+                          ? "Tutor verification approved"
+                          : verificationStatus === "PENDING_REVIEW"
+                            ? "Application under review"
+                            : verificationStatus === "CHANGES_REQUESTED"
+                              ? "Changes requested"
+                              : "Application not approved"}
+                      </h2>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${verificationStatusClass}`}
+                      >
+                        {verificationStatus.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-sm leading-6 text-slate-600">
+                      {verificationStatus === "APPROVED"
+                        ? "Your tutor verification is complete. You do not need to submit another application."
+                        : verificationStatus === "PENDING_REVIEW"
+                          ? "Your application and supporting documents are with the Tutova review team. You will be notified when a decision is made."
+                          : verification?.review_notes ||
+                            "Please review your verification details and follow any instructions from the Tutova team."}
+                    </p>
+                    {verification?.submitted_at && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Submitted{" "}
+                        {new Date(verification.submitted_at).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {verificationStatus !== "APPROVED" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setCurrentStep(3);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                  >
+                    View application details{" "}
+                    <ChevronRight size={16} className="ml-2" />
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           <StepIndicator
             currentStep={currentStep}
             onStepChange={(step) => {
@@ -2746,17 +2891,11 @@ export default function TutorOnboardingPage() {
                           placeholder="e.g. +234 801 234 5678"
                         />
                         {phoneNumber.trim() ? (
-                          <p
-                            className={`text-xs font-medium ${
-                              phoneVerified
-                                ? "text-emerald-700"
-                                : "text-amber-700"
-                            }`}
-                          >
-                            {phoneVerified
-                              ? "Phone number verified"
-                              : "Phone number not verified"}
-                          </p>
+                          phoneVerified ? (
+                            <p className="text-xs font-medium text-emerald-700">
+                              Phone number verified
+                            </p>
+                          ) : null
                         ) : (
                           <p className="text-xs text-slate-500">
                             No phone number added.
@@ -4119,6 +4258,131 @@ export default function TutorOnboardingPage() {
                 </CardContent>
               </Card>
 
+              {pictureDraftUrl && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Confirm your profile picture</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-5">
+                    <p className="text-sm text-slate-600">
+                      Adjust your photo so your face is clear and centred in the
+                      circular frame.
+                    </p>
+                    <div className="flex justify-center">
+                      <div className="h-64 w-64 overflow-hidden rounded-full bg-slate-100 ring-4 ring-slate-200">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={pictureDraftUrl}
+                          alt="Profile picture crop preview"
+                          className="h-full w-full object-cover"
+                          style={{
+                            transform: `scale(${pictureZoom}) rotate(${pictureRotation}deg)`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-[1fr_auto_auto] items-center gap-4">
+                      <label className="space-y-1 text-sm">
+                        <span className="font-medium text-slate-700">Zoom</span>
+                        <input
+                          aria-label="Zoom profile picture"
+                          type="range"
+                          min="1"
+                          max="2.5"
+                          step="0.05"
+                          value={pictureZoom}
+                          onChange={(event) =>
+                            setPictureZoom(Number(event.target.value))
+                          }
+                          className="w-full accent-[#1769D2]"
+                        />
+                      </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          setPictureRotation(
+                            (value) => (value - 90 + 360) % 360,
+                          )
+                        }
+                        aria-label="Rotate left"
+                      >
+                        <RotateCcw size={18} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          setPictureRotation((value) => (value + 90) % 360)
+                        }
+                        aria-label="Rotate right"
+                      >
+                        <RotateCw size={18} />
+                      </Button>
+                    </div>
+                    <div className="space-y-3 border-t border-slate-100 pt-4">
+                      <h3 className="font-semibold text-[#102A56]">
+                        Confirm that this is your best photo:
+                      </h3>
+                      {[
+                        "Do you look friendly and professional?",
+                        "Is your face visible and not cropped?",
+                        "Will this photo help clients feel confident hiring you?",
+                      ].map((label, index) => (
+                        <label
+                          key={label}
+                          className="flex cursor-pointer items-start gap-3 text-sm text-slate-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={pictureChecks[index]}
+                            onChange={(event) =>
+                              setPictureChecks((current) =>
+                                current.map((value, item) =>
+                                  item === index ? event.target.checked : value,
+                                ),
+                              )
+                            }
+                            className="mt-0.5 h-4 w-4 accent-[#1769D2]"
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                      <p className="text-sm text-slate-500">
+                        If you're unsure, cancel and choose a better photo.
+                      </p>
+                    </div>
+                    <div className="flex flex-col-reverse gap-3 sm:flex-row">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="sm:flex-1"
+                        disabled={uploading.includes("picture")}
+                        onClick={cancelPictureDraft}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        className="sm:flex-1"
+                        disabled={
+                          uploading.includes("picture") ||
+                          !pictureChecks.every(Boolean)
+                        }
+                        onClick={confirmProfilePicture}
+                      >
+                        {uploading.includes("picture") ? (
+                          <Loader2 size={16} className="mr-2 animate-spin" />
+                        ) : (
+                          <Upload size={16} className="mr-2" />
+                        )}
+                        Upload picture
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {/* Verification status */}
 
               <Card>
@@ -4479,7 +4743,7 @@ export default function TutorOnboardingPage() {
                   <CardTitle>Referee details</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <form onSubmit={inviteReferees} className="space-y-5">
+                  <div className="space-y-5">
                     {refereeDrafts.map((referee, index) => (
                       <div
                         key={index}
@@ -4607,14 +4871,6 @@ export default function TutorOnboardingPage() {
                         Add another referee
                       </Button>
                       <Button
-                        type="submit"
-                        disabled={busy || verificationIsLocked}
-                      >
-                        {busy
-                          ? "Sending invitations…"
-                          : "Save referees and send email links"}
-                      </Button>
-                      <Button
                         type="button"
                         variant="outline"
                         disabled={busy}
@@ -4623,7 +4879,7 @@ export default function TutorOnboardingPage() {
                         Refresh referee statuses
                       </Button>
                     </div>
-                  </form>
+                  </div>
                 </CardContent>
               </Card>
 
@@ -4685,20 +4941,15 @@ export default function TutorOnboardingPage() {
                     ))
                   )}
                   <p className="text-xs text-slate-500">
-                    At least two referee invitations must be sent before you
-                    submit. Referee links expire after 14 days. Your application
-                    stays pending until an administrator completes the review;
-                    sending invitations does not mean you are approved.
+                    Referee invitations are sent automatically when you submit
+                    your application. Links expire after 14 days. Your
+                    application remains pending until an administrator completes
+                    the review.
                   </p>
                   <div className="flex flex-wrap items-center gap-3">
                     <Button
                       type="button"
-                      disabled={
-                        busy ||
-                        !invitationsDispatched ||
-                        !acceptNda ||
-                        verificationIsLocked
-                      }
+                      disabled={busy || !acceptNda || verificationIsLocked}
                       onClick={() => void submitVerification()}
                       className="w-full sm:w-auto"
                     >
@@ -4739,6 +4990,183 @@ export default function TutorOnboardingPage() {
                 <p className="text-xs leading-5 text-slate-500">
                   You can return to earlier stages to review your information.
                 </p>
+              </div>
+            </div>
+          )}
+
+          {submitConfirmationOpen && (
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+              role="presentation"
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="submit-application-title"
+                className="w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+              >
+                <div className="border-b border-slate-100 bg-gradient-to-r from-[#102A56] to-[#1769D2] px-5 py-5 text-white sm:px-6">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-blue-100">
+                        Final check
+                      </p>
+                      <h2
+                        id="submit-application-title"
+                        className="mt-1 text-lg font-bold"
+                      >
+                        Confirm your tutor application
+                      </h2>
+                      <p className="mt-1 text-sm leading-5 text-blue-100">
+                        Review the referee details before Tutova sends their
+                        invitations.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSubmitConfirmationOpen(false)}
+                      className="rounded-lg p-2 text-white/80 transition hover:bg-white/10 hover:text-white"
+                      aria-label="Close confirmation"
+                    >
+                      <X size={19} />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-[55vh] space-y-3 overflow-y-auto p-5 sm:p-6">
+                  {refereeDrafts.map((item, index) => (
+                    <div
+                      key={`${item.email}-${index}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                    >
+                      <p className="text-xs font-bold uppercase tracking-wide text-[#1769D2]">
+                        Referee {index + 1}
+                      </p>
+                      <p className="mt-1 font-semibold text-[#102A56]">
+                        {item.full_name}
+                      </p>
+                      <p className="mt-1 break-all text-sm text-slate-600">
+                        {item.email}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {item.job_title} · {item.relationship_to_tutor}
+                      </p>
+                    </div>
+                  ))}
+                  <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-5 text-amber-900">
+                    <AlertTriangle
+                      size={18}
+                      className="mt-0.5 shrink-0 text-amber-600"
+                    />
+                    <p>
+                      Consent invitations will be emailed to these addresses,
+                      then your application will be submitted for review. Check
+                      the spelling carefully.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50/70 p-4 sm:flex-row sm:justify-end sm:px-6">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setSubmitConfirmationOpen(false)}
+                  >
+                    Review details
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void completeVerificationSubmission(true)}
+                    className="bg-[#1769D2] hover:bg-[#1259B5]"
+                  >
+                    {busy ? (
+                      <Loader2 size={16} className="mr-2 animate-spin" />
+                    ) : (
+                      <ShieldCheck size={16} className="mr-2" />
+                    )}
+                    {busy ? "Submitting…" : "Confirm & submit application"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {editingReferee && (
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+              role="presentation"
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="edit-referee-email-title"
+                className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+              >
+                <div className="border-b border-slate-100 px-5 py-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h2
+                        id="edit-referee-email-title"
+                        className="text-lg font-bold text-[#102A56]"
+                      >
+                        Update referee email
+                      </h2>
+                      <p className="mt-1 text-sm text-slate-500">
+                        A new consent invitation will be sent to the corrected
+                        address.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingReferee(null)}
+                      className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100"
+                      aria-label="Close email editor"
+                    >
+                      <X size={19} />
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-2 p-5">
+                  <p className="text-sm font-medium text-slate-700">
+                    {editingReferee.full_name}
+                  </p>
+                  <Input
+                    type="email"
+                    autoComplete="email"
+                    value={refereeEmailDraft}
+                    onChange={(event) =>
+                      setRefereeEmailDraft(event.target.value)
+                    }
+                    placeholder="name@example.com"
+                  />
+                  <p className="text-xs leading-5 text-slate-500">
+                    The previous invitation link will be invalidated. Any
+                    previous response will remain in Tutova's audit history, and
+                    a new response will be required.
+                  </p>
+                </div>
+                <div className="flex flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50/70 p-4 sm:flex-row sm:justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={updatingRefereeEmailId !== null}
+                    onClick={() => setEditingReferee(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={updatingRefereeEmailId !== null}
+                    onClick={() => void saveCorrectedRefereeEmail()}
+                  >
+                    {updatingRefereeEmailId !== null ? (
+                      <Loader2 size={16} className="mr-2 animate-spin" />
+                    ) : (
+                      <Check size={16} className="mr-2" />
+                    )}
+                    Save and resend invitation
+                  </Button>
+                </div>
               </div>
             </div>
           )}

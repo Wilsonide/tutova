@@ -131,11 +131,7 @@ export default function RegisterPage() {
       }
 
       // STEP 3: Continue to the originally requested destination.
-      toast.success(
-        accountType === "PARENT"
-          ? "Your parent account is ready"
-          : "Your learner account is ready",
-      );
+      toast.success("Your account is ready. Check your inbox to confirm your email address.");
 
       router.replace(nextPath || "/dashboard");
     } catch (err) {
