@@ -591,6 +591,16 @@ function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
+function hasEducationDetails(item: EducationDraft) {
+  return Boolean(
+    item.institution_name.trim() ||
+    item.course_of_study.trim() ||
+    item.specialty.trim() ||
+    item.grade.trim() ||
+    item.document_public_id,
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Reusable UI                                                                */
 /* -------------------------------------------------------------------------- */
@@ -2399,8 +2409,47 @@ export default function TutorOnboardingPage() {
   /* Step 1: Save profile                                                     */
   /* ------------------------------------------------------------------------ */
 
+  function validateEducationDates() {
+    const incompleteIndex = education.findIndex((item) => {
+      if (!hasEducationDetails(item)) return false;
+      return !item.start_date || (!item.currently_enrolled && !item.end_date);
+    });
+
+    if (incompleteIndex !== -1) {
+      const item = education[incompleteIndex];
+      toast.error(
+        item.currently_enrolled
+          ? `Please enter the From date for ${item.institution_name.trim() || "your institution"}.`
+          : `Please enter both From and To dates for ${item.institution_name.trim() || "your institution"}.`,
+      );
+      setCurrentStep(1);
+      return false;
+    }
+
+    const invalidRange = education.find(
+      (item) =>
+        hasEducationDetails(item) &&
+        !item.currently_enrolled &&
+        item.start_date &&
+        item.end_date &&
+        item.end_date < item.start_date,
+    );
+
+    if (invalidRange) {
+      toast.error(
+        `The To date cannot be earlier than the From date for ${invalidRange.institution_name.trim() || "your institution"}.`,
+      );
+      setCurrentStep(1);
+      return false;
+    }
+
+    return true;
+  }
+
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (!validateEducationDates()) return;
 
     const normalizedPhone = phoneNumber.trim();
 
@@ -2545,6 +2594,10 @@ export default function TutorOnboardingPage() {
   /* ------------------------------------------------------------------------ */
 
   function submitVerification() {
+    // Do not allow an institution record with missing attendance dates to be
+    // silently omitted when the tutor submits the verification application.
+    if (!validateEducationDates()) return;
+
     if (!exists) {
       toast.error("Create your tutor profile in Step 1 first.");
       setCurrentStep(1);
