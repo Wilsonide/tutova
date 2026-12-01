@@ -120,6 +120,7 @@ type LessonBooking = {
   currency: string;
   status: BookingStatus;
   meeting_link: string | null;
+  tutoring_mode?: string | null;
   location_id: string | null;
   lesson_notes: string | null;
   cancellation_reason: string | null;
@@ -435,8 +436,8 @@ function BookingDetails({
 
       {booking.status === "PENDING_CONFIRMATION" && (
         <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Tutor has accepted the paid booking request. Review the agreement to
-          accept the proposed terms.
+          Your tutor has accepted the booking and is preparing the monthly
+          agreement. You can review and approve the schedule once it is submitted.
           <Link href="/agreements" className="ml-2 font-semibold underline">
             Open agreement
           </Link>
@@ -514,6 +515,7 @@ export default function RequestsPage() {
   // Learner booking request form.
   const [bookingRequest, setBookingRequest] = useState("");
   const [startAt, setStartAt] = useState("");
+  const [preferredLessonDays, setPreferredLessonDays] = useState<string[]>(["MON", "WED", "FRI"]);
   const [duration, setDuration] = useState("60");
   const [contractMonths, setContractMonths] = useState("1");
   const [monthlyArrangementId, setMonthlyArrangementId] = useState<
@@ -528,6 +530,9 @@ export default function RequestsPage() {
 
   // Booking actions.
   const [bookingActionId, setBookingActionId] = useState<string | null>(null);
+  const [meetingLinkBooking, setMeetingLinkBooking] = useState<LessonBooking | null>(null);
+  const [meetingLinkValue, setMeetingLinkValue] = useState("");
+  const [meetingLinkAction, setMeetingLinkAction] = useState<"accept" | "update">("accept");
 
   // Read tutor selection from the URL.
   useEffect(() => {
@@ -1093,110 +1098,55 @@ export default function RequestsPage() {
     }
   }
 
-  // Learner creates a booking request after the tutoring request is accepted.
+  // Parent/learner submits the preferred contract dates and lesson days first.
+  // Payment is intentionally deferred until both parties accept the agreement.
   async function createBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
     if (!bookingRequest) {
       toast.error("Select an accepted tutoring request first.");
       return;
     }
-
     if (!startAt) {
-      toast.error("Please select a lesson date and time.");
+      toast.error("Please select the contract start date.");
       return;
     }
-
-    const proposedStart = new Date(startAt);
-
-    if (Number.isNaN(proposedStart.getTime()) || proposedStart <= new Date()) {
-      toast.error("The lesson time must be in the future.");
+    if (!preferredLessonDays.length) {
+      toast.error("Select at least one preferred lesson day.");
       return;
     }
-
-    const selectedRequest = rows.find(
-      (request) => request.id === bookingRequest,
-    );
-
+    const selectedRequest = rows.find((request) => request.id === bookingRequest);
     if (!selectedRequest || selectedRequest.status !== "ACCEPTED") {
-      toast.error(
-        "The tutor must accept your tutoring request before you can schedule and pay for a lesson.",
-      );
+      toast.error("The tutor must accept your tutoring request before you can submit a booking schedule.");
       return;
     }
-
+    const localStart = new Date(`${startAt}T00:00:00+01:00`);
+    if (Number.isNaN(localStart.getTime()) || localStart <= new Date()) {
+      toast.error("Choose a future contract start date.");
+      return;
+    }
     setBusy(true);
-
     try {
-      const existingArrangementId =
-        monthlyArrangementId ||
-        bookings.find(
-          (item) =>
-            item.tutoring_request_id === bookingRequest &&
-            item.monthly_arrangement_id,
-        )?.monthly_arrangement_id ||
-        null;
-      const bookingPayload = {
-        start_at: proposedStart.toISOString(),
-        duration_minutes: Number(duration),
-        contract_months: Number(contractMonths),
-        monthly_arrangement_id: existingArrangementId,
-        lesson_notes: lessonNotes.trim() || null,
-      };
-
-      // An active monthly arrangement has already been paid for. Additional
-      // lessons under that contract can be booked without another checkout.
-      if (existingArrangementId) {
-        const createdBooking = await api<LessonBooking>(
-          `/session-bookings/requests/${encodeURIComponent(bookingRequest)}`,
-          {
-            method: "POST",
-            body: JSON.stringify(bookingPayload),
-          },
-        );
-        toast.success(
-          "Your lesson has been added to the paid contract. The tutor has been notified.",
-        );
-        setBookingRequest("");
-        setStartAt("");
-        setDuration("60");
-        setLessonNotes("");
-        await load();
-        return;
-      }
-
-      // First booking: initialize checkout against the tutoring request.
-      // No LessonBooking row is created until Paystack confirms payment.
-      const payment = await api<CheckoutPreview>(
-        `/payments/requests/${encodeURIComponent(bookingRequest)}/initialize`,
-        {
-          method: "POST",
-          headers: { "Idempotency-Key": crypto.randomUUID() },
-          body: JSON.stringify({
-            start_at: bookingPayload.start_at,
-            duration_minutes: bookingPayload.duration_minutes,
-            contract_months: bookingPayload.contract_months,
-            lesson_notes: bookingPayload.lesson_notes,
-          }),
-        },
-      );
-
-      if (!payment.checkout_url) {
-        throw new Error(
-          "Paystack did not return a checkout URL. No booking has been created.",
-        );
-      }
-
-      setCheckoutPreview(payment);
-      toast.success(
-        "Your payment summary is ready. Review it before continuing.",
-      );
+      await api<LessonBooking>(`/session-bookings/requests/${encodeURIComponent(bookingRequest)}`, {
+        method: "POST",
+        body: JSON.stringify({
+          start_at: localStart.toISOString(),
+          duration_minutes: Number(duration),
+          contract_months: Number(contractMonths),
+          preferred_lesson_days: preferredLessonDays,
+          monthly_arrangement_id: null,
+          lesson_notes: lessonNotes.trim() || null,
+        }),
+      });
+      toast.success("Booking request sent. The tutor can accept your preferred days or propose an alternative. Payment will be available after mutual agreement.");
+      setBookingRequest("");
+      setStartAt("");
+      setDuration("60");
+      setContractMonths("1");
+      setPreferredLessonDays(["MON", "WED", "FRI"]);
+      setLessonNotes("");
+      await load();
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not send your booking request",
-      );
+      toast.error(error instanceof Error ? error.message : "Could not send your booking request");
     } finally {
       setBusy(false);
     }
@@ -1209,52 +1159,60 @@ export default function RequestsPage() {
   }
 
   async function acceptBooking(booking: LessonBooking) {
-    const relatedRequest = rows.find(
-      (request) => request.id === booking.tutoring_request_id,
-    );
-
-    const isInPerson = relatedRequest?.tutoring_mode === "IN_PERSON";
-
-    let meetingLink: string | null = null;
-
-    if (!isInPerson) {
-      const enteredLink = window.prompt(
-        "Enter an online meeting link (optional). Leave blank if you will share it later.",
-        "",
-      );
-
-      if (enteredLink === null) {
-        return;
-      }
-
-      meetingLink = enteredLink.trim() || null;
-
-      if (meetingLink && !/^https?:\/\/\S+$/i.test(meetingLink)) {
-        toast.error(
-          "Please enter a valid meeting link beginning with http:// or https://.",
-        );
-        return;
-      }
-    }
-
+    // First create/open the agreement through the backend. The agreement page
+    // is only actionable after this step has initialized the tutor review.
     setBookingActionId(booking.id);
-
     try {
       await api(`/session-bookings/${encodeURIComponent(booking.id)}/accept`, {
         method: "POST",
-        body: JSON.stringify({
-          meeting_link: meetingLink,
-        }),
+        body: JSON.stringify({ meeting_link: null }),
       });
+      toast.success("Booking accepted for agreement review. Set the monthly schedule and send the agreement to the learner.");
+      await load();
+      window.location.assign("/agreements");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not start the agreement review");
+    } finally {
+      setBookingActionId(null);
+    }
+  }
 
-      toast.success("Booking accepted. The learner has been notified.");
+  function openMeetingLinkUpdate(booking: LessonBooking) {
+    setMeetingLinkBooking(booking);
+    setMeetingLinkAction("update");
+    setMeetingLinkValue(booking.meeting_link || "");
+  }
+
+  async function submitBookingAcceptance() {
+    if (!meetingLinkBooking) return;
+    const relatedRequest = rows.find((request) => request.id === meetingLinkBooking.tutoring_request_id);
+    const tutoringMode = relatedRequest?.tutoring_mode ?? meetingLinkBooking.tutoring_mode;
+    const isInPerson = tutoringMode === "IN_PERSON";
+    const meetingLink = meetingLinkValue.trim();
+    if (!isInPerson && !/^https?:\/\/\S+$/i.test(meetingLink)) {
+      toast.error("A valid online meeting link beginning with https:// or http:// is required.");
+      return;
+    }
+    setBookingActionId(meetingLinkBooking.id);
+    try {
+      if (meetingLinkAction === "update") {
+        await api(`/session-bookings/${encodeURIComponent(meetingLinkBooking.id)}/meeting-link`, {
+          method: "PATCH",
+          body: JSON.stringify({ meeting_link: meetingLink }),
+        });
+        toast.success("Meeting link updated. The learner has been notified.");
+      } else {
+        await api(`/session-bookings/${encodeURIComponent(meetingLinkBooking.id)}/accept`, {
+          method: "POST",
+          body: JSON.stringify({ meeting_link: isInPerson ? null : meetingLink }),
+        });
+        toast.success("Booking accepted. The learner has been notified.");
+      }
+      setMeetingLinkBooking(null);
+      setMeetingLinkValue("");
       await load();
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not accept this booking",
-      );
+      toast.error(error instanceof Error ? error.message : "Could not accept this booking");
     } finally {
       setBookingActionId(null);
     }
@@ -1321,6 +1279,45 @@ export default function RequestsPage() {
       setBookingActionId(null);
     }
   }
+
+  useEffect(() => {
+    if (user?.role === "TUTOR") return;
+    const ids = Array.from(
+      new Set(
+        rows
+          .flatMap((request) => [
+            request.assigned_tutor_id,
+            request.selected_tutor_id,
+          ])
+          .filter((value): value is string => Boolean(value)),
+      ),
+    );
+    const missing = ids.filter((id) => !tutorProfiles[id]);
+    if (!missing.length) return;
+    let cancelled = false;
+    Promise.all(
+      missing.map(async (id) => {
+        try {
+          const profile = await api<PublicTutor>(
+            `/tutors/${encodeURIComponent(id)}`,
+          );
+          return [id, profile] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setTutorProfiles((current) => {
+        const next = { ...current };
+        for (const result of results) if (result) next[result[0]] = result[1];
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rows, user?.role, tutorProfiles]);
 
   const isTutor = user?.role === "TUTOR";
 
@@ -1697,9 +1694,11 @@ export default function RequestsPage() {
                                     "PENDING_TUTOR_CONFIRMATION" && (
                                     <>
                                       <div className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-                                        The learner has paid and submitted this
-                                        lesson request. Review the proposed time
-                                        and accept or decline the booking.
+                                        The parent/learner has submitted this booking
+                                        request. No payment has been made yet. Review
+                                        the preferred schedule and continue to agreement
+                                        review, or decline the request. Payment is only
+                                        available after both parties accept the schedule.
                                       </div>
                                       <div className="mt-3 flex flex-wrap gap-2">
                                         <Button
@@ -1714,7 +1713,7 @@ export default function RequestsPage() {
                                           <CheckCircle2 className="mr-1.5 h-4 w-4" />
                                           {bookingActionId === booking.id
                                             ? "Please wait…"
-                                            : "Accept lesson"}
+                                            : "Review schedule & respond"}
                                         </Button>
                                         <Button
                                           size="sm"
@@ -1737,8 +1736,9 @@ export default function RequestsPage() {
                                   {booking.status ===
                                     "PENDING_CONFIRMATION" && (
                                     <div className="mt-3 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-                                      This is a legacy booking awaiting
-                                      agreement review.{" "}
+                                      This booking is now in monthly agreement
+                                      review. Complete the schedule and send it to
+                                      the learner for approval.{" "}
                                       <Link
                                         href="/agreements"
                                         className="font-semibold underline"
@@ -1752,6 +1752,11 @@ export default function RequestsPage() {
                                     <div className="mt-3 rounded-lg bg-blue-50 p-3 text-xs leading-5 text-blue-800">
                                       This lesson is confirmed. Keep the learner
                                       updated if any arrangements change.
+                                      {rows.find((r) => r.id === booking.tutoring_request_id)?.tutoring_mode !== "IN_PERSON" && (
+                                        <button type="button" className="mt-2 block font-semibold underline" onClick={() => openMeetingLinkUpdate(booking)}>
+                                          {booking.meeting_link ? "Update meeting link" : "Add meeting link"}
+                                        </button>
+                                      )}
                                     </div>
                                   )}
                                   {booking.status ===
@@ -1829,7 +1834,7 @@ export default function RequestsPage() {
                         onClick={() => void acceptBooking(booking)}
                       >
                         <CheckCircle2 className="mr-2 h-4 w-4" />
-                        Accept lesson
+                        Review schedule & respond
                       </Button>
                       <Button
                         size="sm"
@@ -1875,45 +1880,6 @@ export default function RequestsPage() {
   const selectedBookingRequest = rows.find(
     (request) => request.id === bookingRequest,
   );
-
-  useEffect(() => {
-    if (user?.role === "TUTOR") return;
-    const ids = Array.from(
-      new Set(
-        rows
-          .flatMap((request) => [
-            request.assigned_tutor_id,
-            request.selected_tutor_id,
-          ])
-          .filter((value): value is string => Boolean(value)),
-      ),
-    );
-    const missing = ids.filter((id) => !tutorProfiles[id]);
-    if (!missing.length) return;
-    let cancelled = false;
-    Promise.all(
-      missing.map(async (id) => {
-        try {
-          const profile = await api<PublicTutor>(
-            `/tutors/${encodeURIComponent(id)}`,
-          );
-          return [id, profile] as const;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((results) => {
-      if (cancelled) return;
-      setTutorProfiles((current) => {
-        const next = { ...current };
-        for (const result of results) if (result) next[result[0]] = result[1];
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [rows, user?.role, tutorProfiles]);
 
   return (
     <AppShell
@@ -2528,9 +2494,10 @@ export default function RequestsPage() {
               <p className="font-semibold">What happens next?</p>
               <p className="mt-1">
                 You’ll be taken to Paystack to complete this payment securely.
-                Tutova creates your lesson booking only after Paystack confirms
-                successful payment. Your tutor will then review the paid booking
-                request.
+                Payment is not due at this stage. First, the tutor reviews the
+                proposed schedule and both parties accept the agreement. Only then
+                can you proceed to Paystack. A booking is marked paid only after
+                Paystack confirms the transaction.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -2556,8 +2523,7 @@ export default function RequestsPage() {
           <CardHeader>
             <CardTitle>Request a lesson session</CardTitle>
             <p className="text-sm text-slate-500">
-              Choose your preferred lesson date and time. The tutor will review
-              your request and accept or decline it.
+              Choose your contract start date, 30- or 60-day contract duration and preferred lesson days. Your tutor will confirm the recurring lesson time or propose an alternative. Payment comes only after both parties accept.
             </p>
           </CardHeader>
 
@@ -2578,18 +2544,15 @@ export default function RequestsPage() {
               onSubmit={createBooking}
               className="grid gap-4 sm:grid-cols-2"
             >
-              <Field label="Preferred lesson date and time">
+              <Field label="Contract start date">
                 <Input
-                  type="datetime-local"
+                  type="date"
                   required
                   value={startAt}
-                  min={new Date(
-                    Date.now() - new Date().getTimezoneOffset() * 60000,
-                  )
-                    .toISOString()
-                    .slice(0, 16)}
+                  min={new Date(Date.now() + 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
                   onChange={(event) => setStartAt(event.target.value)}
                 />
+                {startAt && <p className="mt-1 text-xs text-slate-500">Calculated end date: {new Date(new Date(`${startAt}T00:00:00+01:00`).getTime() + Number(contractMonths) * 30 * 86400000).toLocaleDateString("en-NG", {day:"numeric",month:"long",year:"numeric",timeZone:"Africa/Lagos"})}</p>}
               </Field>
 
               {monthlyArrangementId ? (
@@ -2606,13 +2569,23 @@ export default function RequestsPage() {
                   >
                     <option value="1">1 month</option>
                     <option value="2">2 months</option>
-                    <option value="3">3 months</option>
                   </select>
-                  <p className="mt-1 text-xs text-slate-500">
-                    The full agreed contract amount is paid to Tutova upfront.
-                  </p>
+                  <p className="mt-1 text-xs text-slate-500">1 month = 30 days; 2 months = 60 days. Payment is requested only after both parties accept the schedule.</p>
                 </Field>
               )}
+
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
+                <p className="text-sm font-semibold text-[#102A56]">Preferred lesson days</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["MON","TUE","WED","THU","FRI"])}>Weekdays</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["SAT","SUN"])}>Weekends</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setPreferredLessonDays([])}>Clear</Button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-3">
+                  {["MON","TUE","WED","THU","FRI","SAT","SUN"].map((day) => <label key={day} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={preferredLessonDays.includes(day)} onChange={(event) => setPreferredLessonDays((current) => event.target.checked ? [...current, day] : current.filter((item) => item !== day))}/>{day}</label>)}
+                </div>
+                <p className="mt-2 text-xs text-slate-500">Choose one or more days. Your contract starts on the selected date; the first lesson will fall on the next selected day on or after that date.</p>
+              </div>
 
               <Field label="Lesson duration">
                 <select
@@ -2651,6 +2624,7 @@ export default function RequestsPage() {
                   onClick={() => {
                     setBookingRequest("");
                     setStartAt("");
+                    setPreferredLessonDays(["MON", "WED", "FRI"]);
                     setDuration("60");
                     setContractMonths("1");
                     setLessonNotes("");
@@ -2772,7 +2746,7 @@ export default function RequestsPage() {
                               </p>
                               {tutor?.monthly_fee != null && (
                                 <p className="text-xs text-slate-500">
-                                  {formatRate(tutor.monthly_fee)} / month
+                                  {formatRate(tutor.monthly_fee)}
                                 </p>
                               )}
                             </div>
@@ -2864,9 +2838,11 @@ export default function RequestsPage() {
                               The tutor has accepted your tutoring request.
                             </p>
                             <p className="mt-1 text-xs leading-5">
-                              You can now propose the exact lesson date and time
-                              and pay through Tutova. The tutor will review the
-                              paid booking before the agreement is prepared.
+                              You can now submit your contract dates and preferred
+                              lesson days. The tutor will accept them or propose an
+                              alternative for your approval. No payment is made at
+                              this stage; payment comes only after both parties
+                              accept the agreement.
                             </p>
                           </div>
                         </div>
@@ -3222,6 +3198,31 @@ export default function RequestsPage() {
           )}
         </CardContent>
       </Card>
+
+      {meetingLinkBooking && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-labelledby="meeting-link-title">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="meeting-link-title" className="text-lg font-bold text-[#102A56]">{meetingLinkAction === "update" ? "Update online meeting link" : (rows.find((r) => r.id === meetingLinkBooking.tutoring_request_id)?.tutoring_mode || meetingLinkBooking.tutoring_mode) === "IN_PERSON" ? "Confirm in-person booking" : "Add online meeting link"}</h2>
+                <p className="mt-1 text-sm text-slate-500">{meetingLinkAction === "update" ? "The learner will be notified and will see the new link on the active booking." : (rows.find((r) => r.id === meetingLinkBooking.tutoring_request_id)?.tutoring_mode || meetingLinkBooking.tutoring_mode) === "IN_PERSON" ? "This booking will use the agreed physical lesson location." : "Provide the meeting link the learner will use throughout the agreed monthly lesson period."}</p>
+              </div>
+              <button type="button" onClick={() => setMeetingLinkBooking(null)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Close modal"><X className="h-5 w-5" /></button>
+            </div>
+            {(rows.find((r) => r.id === meetingLinkBooking.tutoring_request_id)?.tutoring_mode || meetingLinkBooking.tutoring_mode) !== "IN_PERSON" && (
+              <div className="mt-5 space-y-2">
+                <label htmlFor="booking-meeting-link" className="text-sm font-semibold text-slate-700">Online meeting URL <span className="text-rose-600">*</span></label>
+                <Input id="booking-meeting-link" type="url" value={meetingLinkValue} onChange={(e) => setMeetingLinkValue(e.target.value)} placeholder="https://meet.google.com/..." />
+                <p className="text-xs text-slate-500">Use a stable link the learner can access for scheduled lessons. You can update it later from the active booking.</p>
+              </div>
+            )}
+            <div className="mt-6 flex justify-end gap-3">
+              <Button variant="outline" onClick={() => setMeetingLinkBooking(null)}>Cancel</Button>
+              <Button disabled={bookingActionId === meetingLinkBooking.id || ((rows.find((r) => r.id === meetingLinkBooking.tutoring_request_id)?.tutoring_mode || meetingLinkBooking.tutoring_mode) !== "IN_PERSON" && !meetingLinkValue.trim())} onClick={() => void submitBookingAcceptance()}>{bookingActionId === meetingLinkBooking.id ? "Please wait…" : meetingLinkAction === "update" ? "Save and notify learner" : "Confirm and accept booking"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

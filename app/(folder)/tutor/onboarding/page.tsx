@@ -63,6 +63,8 @@ type TutorProfile = {
   teaching_languages: string[];
   learner_age_groups: string[];
   tutoring_modes: string[];
+  has_pc_for_online_teaching?: boolean;
+  provides_online_teaching_resources?: boolean;
   service_area: string | null;
   profile_picture_url?: string | null;
   introduction_video_url?: string | null;
@@ -99,6 +101,7 @@ type VerificationResponse = {
 type RefereeStatus = "PENDING" | "CONSENTED" | "DECLINED" | "EXPIRED";
 type TutorReferee = {
   id: string;
+  title?: string;
   supersedes_referee_id?: string | null;
   full_name: string;
   email: string;
@@ -109,12 +112,14 @@ type TutorReferee = {
   consented_at: string | null;
 };
 type RefereeDraft = {
+  title: string;
   full_name: string;
   email: string;
   job_title: string;
   relationship_to_tutor: string;
 };
 const EMPTY_REFEREE: RefereeDraft = {
+  title: "Mr",
   full_name: "",
   email: "",
   job_title: "",
@@ -984,6 +989,8 @@ export default function TutorOnboardingPage() {
   const [languages, setLanguages] = useState("English");
   const [ages, setAges] = useState<string[]>(["PRIMARY"]);
   const [modes, setModes] = useState<string[]>(["ONLINE"]);
+  const [hasOnlinePc, setHasOnlinePc] = useState(false);
+  const [providesOnlineResources, setProvidesOnlineResources] = useState(false);
   const [area, setArea] = useState("");
 
   /* Phone number belongs to the authenticated user, not TutorProfile. */
@@ -1554,6 +1561,8 @@ export default function TutorOnboardingPage() {
         setLanguages((profile.teaching_languages ?? []).join(", "));
         setAges(profile.learner_age_groups ?? []);
         setModes(profile.tutoring_modes ?? ["ONLINE"]);
+        setHasOnlinePc(Boolean(profile.has_pc_for_online_teaching));
+        setProvidesOnlineResources(Boolean(profile.provides_online_teaching_resources));
         setArea(profile.service_area ?? "");
         setProfilePictureUrl(profile.profile_picture_url ?? null);
         setVideoUrl(profile.introduction_video_url ?? null);
@@ -1647,6 +1656,7 @@ export default function TutorOnboardingPage() {
         if (refereeResult.value.length) {
           setRefereeDrafts(
             getCurrentRefereeRecords(refereeResult.value).map((item) => ({
+              title: item.title ?? "Mr/Ms",
               full_name: item.full_name,
               email: item.email,
               job_title: item.job_title,
@@ -2522,6 +2532,15 @@ export default function TutorOnboardingPage() {
       return;
     }
 
+    if (modes.some((m) => m === "ONLINE" || m === "HYBRID") && !hasOnlinePc) {
+      toast.error("Confirm that you possess a PC for online teaching.");
+      return;
+    }
+    if (modes.some((m) => m === "ONLINE" || m === "HYBRID") && !providesOnlineResources) {
+      toast.error("Confirm that you will provide and manage the resources required for online teaching.");
+      return;
+    }
+
     setBusy(true);
 
     try {
@@ -2535,6 +2554,8 @@ export default function TutorOnboardingPage() {
           teaching_languages: languageList,
           learner_age_groups: ages,
           tutoring_modes: modes,
+          has_pc_for_online_teaching: modes.some((m) => m === "ONLINE" || m === "HYBRID") ? hasOnlinePc : false,
+          provides_online_teaching_resources: modes.some((m) => m === "ONLINE" || m === "HYBRID") ? providesOnlineResources : false,
           service_area: area.trim() || null,
         }),
       });
@@ -2617,6 +2638,7 @@ export default function TutorOnboardingPage() {
           (item) =>
             !item.full_name.trim() ||
             !item.email.trim() ||
+            !item.title.trim() ||
             !item.job_title.trim() ||
             !item.relationship_to_tutor.trim(),
         )
@@ -2753,6 +2775,7 @@ export default function TutorOnboardingPage() {
       setRefereeDrafts(
         result.length
           ? getCurrentRefereeRecords(result).map((item) => ({
+              title: item.title ?? "Mr/Ms",
               full_name: item.full_name,
               email: item.email,
               job_title: item.job_title,
@@ -3781,6 +3804,23 @@ export default function TutorOnboardingPage() {
                         hybrid.
                       </p>
                     </div>
+
+                    {modes.some((m) => m === "ONLINE" || m === "HYBRID") && (
+                      <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[#102A56]">Online teaching readiness</h3>
+                          <p className="mt-1 text-xs leading-5 text-slate-600">Tutova expects online tutors to have the equipment and learning resources needed to deliver lessons reliably.</p>
+                        </div>
+                        <label className="flex items-start gap-3 text-sm text-slate-700">
+                          <input type="checkbox" className="mt-1 h-4 w-4 rounded border-slate-300" checked={hasOnlinePc} onChange={(e) => setHasOnlinePc(e.target.checked)} />
+                          <span><strong className="block text-[#102A56]">I possess a PC</strong><span className="text-xs text-slate-500">I have access to a suitable desktop or laptop computer for online lessons.</span></span>
+                        </label>
+                        <label className="flex items-start gap-3 text-sm text-slate-700">
+                          <input type="checkbox" className="mt-1 h-4 w-4 rounded border-slate-300" checked={providesOnlineResources} onChange={(e) => setProvidesOnlineResources(e.target.checked)} />
+                          <span><strong className="block text-[#102A56]">I will provide and manage online teaching resources</strong><span className="text-xs text-slate-500">I will arrange and cater for the digital materials, teaching tools and resources required for my online lessons.</span></span>
+                        </label>
+                      </div>
+                    )}
 
                     <Field
                       label="Service area"
@@ -4823,6 +4863,21 @@ export default function TutorOnboardingPage() {
                             </Button>
                           )}
                         </div>
+                        <Field label="Title (Mr, Mrs, Ms, Dr, Prof)">
+                          <Input
+                            required
+                            value={referee.title}
+                            disabled={verificationIsLocked}
+                            onChange={(event) =>
+                              setRefereeDrafts((current) =>
+                                current.map((item, i) =>
+                                  i === index ? { ...item, title: event.target.value } : item,
+                                ),
+                              )
+                            }
+                            placeholder="e.g. Dr"
+                          />
+                        </Field>
                         <Field label="Full name">
                           <Input
                             required
@@ -4953,7 +5008,7 @@ export default function TutorOnboardingPage() {
                       >
                         <div>
                           <p className="font-semibold text-[#102A56]">
-                            {referee.full_name}
+                            {referee.title} {referee.full_name}
                           </p>
                           <p className="text-xs text-slate-500">
                             {referee.email} · {referee.job_title} ·{" "}
@@ -5095,7 +5150,7 @@ export default function TutorOnboardingPage() {
                         Referee {index + 1}
                       </p>
                       <p className="mt-1 font-semibold text-[#102A56]">
-                        {item.full_name}
+                        {item.title} {item.full_name}
                       </p>
                       <p className="mt-1 break-all text-sm text-slate-600">
                         {item.email}

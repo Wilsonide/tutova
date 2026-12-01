@@ -31,6 +31,12 @@ type ProgressRoom = {
   learner_name: string | null;
   subject_name: string;
   tutoring_mode: "ONLINE" | "IN_PERSON" | "HYBRID" | string;
+  contract_period_start?: string | null;
+  contract_period_end?: string | null;
+  lesson_days?: string[];
+  lesson_start_time?: string | null;
+  lesson_end_time?: string | null;
+  meeting_link?: string | null;
 };
 
 type EntryType = "UPDATE" | "QUESTION" | "MILESTONE" | "CONCERN";
@@ -38,12 +44,16 @@ type EntryType = "UPDATE" | "QUESTION" | "MILESTONE" | "CONCERN";
 type ProgressEntry = {
   id: string;
   tutoring_request_id: string;
+  monthly_arrangement_id?: string | null;
+  contract_period_start?: string | null;
+  contract_period_end?: string | null;
   author_user_id: string;
   author_type: "TUTOR" | "LEARNER";
   author_name: string;
   entry_type: EntryType;
   log_date: string;
   message: string;
+  meeting_link?: string | null;
   review_status: "PENDING" | "REVIEWED" | "FLAGGED" | "RESOLVED";
   admin_review_notes: string | null;
   created_at: string;
@@ -85,6 +95,7 @@ export default function ProgressPage() {
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [entryType, setEntryType] = useState<EntryType>("UPDATE");
   const [message, setMessage] = useState("");
+  const [meetingLink, setMeetingLink] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
 
@@ -188,9 +199,11 @@ export default function ProgressPage() {
         body: JSON.stringify({
           entry_type: entryType,
           message: message.trim(),
+          ...(meetingLink.trim() ? { meeting_link: meetingLink.trim() } : {}),
         }),
       });
       setMessage("");
+      setMeetingLink("");
       setEntryType("UPDATE");
       toast.success(
         entryType === "CONCERN"
@@ -330,6 +343,21 @@ export default function ProgressPage() {
                           : `Parent: ${activeRoom.requester_name} · ${activeRoom.subject_name}`
                         : `Adult learner: ${activeRoom.requester_name} · ${activeRoom.subject_name}`}
                     </p>
+                    {activeRoom.contract_period_start && activeRoom.contract_period_end && (
+                      <p className="mt-1 text-xs font-medium text-[#1769D2]">
+                        Monthly period: {new Date(`${activeRoom.contract_period_start}T00:00:00`).toLocaleDateString("en-NG")} – {new Date(`${activeRoom.contract_period_end}T00:00:00`).toLocaleDateString("en-NG")}
+                      </p>
+                    )}
+                    {activeRoom.lesson_days?.length ? (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Agreed days: {activeRoom.lesson_days.join(", ")} · {activeRoom.lesson_start_time || "—"}–{activeRoom.lesson_end_time || "—"} WAT
+                      </p>
+                    ) : null}
+                    {activeRoom.tutoring_mode !== "IN_PERSON" && activeRoom.meeting_link && (
+                      <a href={activeRoom.meeting_link} target="_blank" rel="noreferrer" className="mt-1 inline-flex text-xs font-semibold text-blue-700 underline">
+                        Open current online lesson link
+                      </a>
+                    )}
                   </div>
                 </div>
                 <Badge className="bg-emerald-50 text-emerald-700 hover:bg-emerald-50">
@@ -393,6 +421,11 @@ export default function ProgressPage() {
                                   : "Learner / parent"}{" "}
                                 · {formatTime(entry.created_at)}
                               </span>
+                              {entry.contract_period_start && entry.contract_period_end && (
+                                <span className={`text-[10px] ${mine ? "text-blue-100" : "text-slate-400"}`}>
+                                  Monthly period {entry.contract_period_start} – {entry.contract_period_end}
+                                </span>
+                              )}
                               {concern && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                                   <Flag size={10} /> Concern
@@ -412,6 +445,11 @@ export default function ProgressPage() {
                             <p className="whitespace-pre-wrap text-sm leading-6">
                               {entry.message}
                             </p>
+                            {entry.meeting_link && (
+                              <a href={entry.meeting_link} target="_blank" rel="noreferrer" className={`mt-2 inline-flex break-all text-xs font-semibold underline ${mine ? "text-white" : "text-blue-700"}`}>
+                                Open updated lesson meeting link
+                              </a>
+                            )}
                             {entry.review_status !== "PENDING" && (
                               <p
                                 className={`mt-2 text-[10px] font-semibold ${mine ? "text-blue-100" : "text-slate-400"}`}
@@ -460,6 +498,22 @@ export default function ProgressPage() {
                       follow-up.
                     </p>
                   )}
+                  {isTutor && activeRoom.tutoring_mode !== "IN_PERSON" && (
+                    <div className="space-y-1">
+                      <label htmlFor="progress-meeting-link" className="text-xs font-semibold text-slate-600">
+                        Update online meeting link (optional)
+                      </label>
+                      <input
+                        id="progress-meeting-link"
+                        type="url"
+                        value={meetingLink}
+                        onChange={(event) => setMeetingLink(event.target.value)}
+                        placeholder="https://meet.google.com/..."
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-[#1769D2] focus:bg-white"
+                      />
+                      <p className="text-[11px] text-slate-500">Submitting a link updates the active booking and notifies the learner.</p>
+                    </div>
+                  )}
                   <div className="flex items-end gap-2">
                     <textarea
                       value={message}
@@ -475,7 +529,7 @@ export default function ProgressPage() {
                     />
                     <Button
                       type="submit"
-                      disabled={sending || message.trim().length < 2}
+                      disabled={sending || message.trim().length < 2 || (Boolean(meetingLink.trim()) && !/^https?:\/\/\S+$/i.test(meetingLink.trim()))}
                       className="h-11 shrink-0 px-4"
                     >
                       <Send size={16} className="mr-2" />

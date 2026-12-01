@@ -60,7 +60,7 @@ function PaymentCallbackContent() {
         } else {
           setState("PENDING");
           setMessage(
-            "Your payment is not confirmed yet. Tutova will only create the booking after the payment provider confirms the transaction.",
+            "Your payment is not confirmed yet. Tutova will only confirm the booking after the payment provider confirms the transaction.",
           );
         }
       } catch (error) {
@@ -144,10 +144,10 @@ function PaymentCallbackContent() {
             )}
 
             <Link
-              href="/dashboard"
+              href="/payments"
               className="mt-8 inline-flex w-full items-center justify-center rounded-lg border border-slate-300 px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
-              Return to dashboard
+              View payment records and continue
             </Link>
           </>
         )}

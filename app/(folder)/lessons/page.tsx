@@ -27,6 +27,10 @@ export default function LessonsPage() {
 
   const isLearner = user?.role === "PARENT" || user?.role === "ADULT_LEARNER";
   const isTutor = user?.role === "TUTOR";
+  // Unpaid requests remain in Requests/Agreements, not the active lesson workspace.
+  const visibleRows = rows.filter(
+    (booking) => !["PENDING_TUTOR_CONFIRMATION", "PENDING_CONFIRMATION"].includes(booking.status),
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,16 +69,19 @@ export default function LessonsPage() {
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-[#1769D2]"><CalendarDays className="h-5 w-5" /></div>
           <div><p className="text-sm font-semibold text-[#102A56]">Your lesson workspace</p><p className="mt-1 text-xs leading-5 text-slate-600">Manage confirmed sessions and follow the completion and acknowledgement steps.</p></div>
         </div>
-        <Button asChild variant="outline" size="sm"><Link href="/progress">Progress reports <FileText className="ml-1 h-4 w-4" /></Link></Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline" size="sm"><Link href="/agreements">Tutoring agreements <FileText className="ml-1 h-4 w-4" /></Link></Button>
+          <Button asChild variant="outline" size="sm"><Link href="/progress">Progress reports <FileText className="ml-1 h-4 w-4" /></Link></Button>
+        </div>
       </div>
 
       {loading ? (
         <div className="space-y-3">{[1,2,3].map((item) => <div key={item} className="h-36 animate-pulse rounded-2xl bg-white" />)}</div>
-      ) : rows.length === 0 ? (
-        <Card><CardContent className="px-5 py-14 text-center"><CalendarDays className="mx-auto h-9 w-9 text-slate-300" /><p className="mt-3 font-semibold text-slate-800">No lessons scheduled yet</p><p className="mt-1 text-sm text-slate-500">Once a tutoring request becomes a paid booking, your sessions will appear here.</p>{isLearner && <Button asChild className="mt-4"><Link href="/requests">View tutoring requests</Link></Button>}</CardContent></Card>
+      ) : visibleRows.length === 0 ? (
+        <Card><CardContent className="px-5 py-14 text-center"><CalendarDays className="mx-auto h-9 w-9 text-slate-300" /><p className="mt-3 font-semibold text-slate-800">No lessons scheduled yet</p><p className="mt-1 text-sm text-slate-500">Once both parties accept the tutoring schedule and payment is confirmed, your sessions will appear here.</p>{isLearner && <Button asChild className="mt-4"><Link href="/requests">View tutoring requests</Link></Button>}</CardContent></Card>
       ) : (
         <div className="space-y-4">
-          {rows.map((booking) => {
+          {visibleRows.map((booking) => {
             const participantName = isTutor
               ? booking.requester_name || "Learner"
               : booking.tutor_name || "Your tutor";
