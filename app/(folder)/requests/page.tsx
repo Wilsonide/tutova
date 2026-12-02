@@ -1137,7 +1137,7 @@ export default function RequestsPage() {
           lesson_notes: lessonNotes.trim() || null,
         }),
       });
-      toast.success("Booking request sent. The tutor can accept your preferred days or propose an alternative. Payment will be available after mutual agreement.");
+      toast.success("Booking request sent. Your selected days are preferences only; the tutor can propose any first-lesson date/time and any recurring days/time. Payment follows mutual agreement.");
       setBookingRequest("");
       setStartAt("");
       setDuration("60");
@@ -2523,7 +2523,7 @@ export default function RequestsPage() {
           <CardHeader>
             <CardTitle>Request a lesson session</CardTitle>
             <p className="text-sm text-slate-500">
-              Choose your contract start date, 30- or 60-day contract duration and preferred lesson days. Your tutor will confirm the recurring lesson time or propose an alternative. Payment comes only after both parties accept.
+              Choose your contract start date, 30- or 60-day contract duration and preferred lesson days. These are suggestions only: your tutor may propose a different first lesson date/time and any recurring days/time. Payment comes only after both parties accept.
             </p>
           </CardHeader>
 
@@ -2575,7 +2575,7 @@ export default function RequestsPage() {
               )}
 
               <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
-                <p className="text-sm font-semibold text-[#102A56]">Preferred lesson days</p>
+                <p className="text-sm font-semibold text-[#102A56]">Preferred lesson days (suggestions for your tutor)</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["MON","TUE","WED","THU","FRI"])}>Weekdays</Button>
                   <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["SAT","SUN"])}>Weekends</Button>
