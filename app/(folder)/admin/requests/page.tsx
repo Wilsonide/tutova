@@ -21,12 +21,15 @@ import {
 type RequestRow = {
   id: string;
   requester_user_id: string;
-  requester_name: string;
-  requester_role: string;
+  requester_name: string | null;
+  requester_email?: string | null;
+  requester_phone?: string | null;
+  requester_role: string | null;
   learner_profile_id: string | null;
   subject_id: string;
   subject_name: string | null;
   location_id: string | null;
+  location_name?: string | null;
   tutoring_mode: string;
   description: string;
   preferred_schedule: string | null;
@@ -38,6 +41,8 @@ type RequestRow = {
   tutor_profile_picture_url: string | null;
   accepted_at: string | null;
   created_at: string;
+  updated_at?: string;
+  selected_tutor_response?: string | null;
 };
 
 type Booking = {
@@ -48,6 +53,31 @@ type Booking = {
   end_at: string;
   tutor_profile_id: string;
   requester_user_id: string;
+  tutor_name?: string | null;
+  tutor_profile_picture_url?: string | null;
+  requester_name?: string | null;
+  requester_email?: string | null;
+  requester_phone?: string | null;
+  subject_name?: string | null;
+  tutoring_mode?: string | null;
+  location_name?: string | null;
+  monthly_arrangement_id?: string | null;
+  contract_start_date?: string | null;
+  contract_end_date?: string | null;
+  contract_months?: number | null;
+  monthly_fee_minor?: number | null;
+  arrangement_status?: string | null;
+  preferred_lesson_days?: string[];
+  agreement_id?: string | null;
+  agreement_status?: string | null;
+  agreement_revision?: number | null;
+  agreement_terms?: Record<string, unknown> | null;
+  meet_greet_at?: string | null;
+  payment_status?: string | null;
+  payment_amount_minor?: number | null;
+  meeting_link?: string | null;
+  duration_minutes?: number;
+  lesson_notes?: string | null;
 };
 
 type Payment = {
@@ -70,6 +100,11 @@ function statusClass(status: string) {
     case "OPEN":
     case "PENDING":
     case "PENDING_CONFIRMATION":
+    case "PENDING_TUTOR_CONFIRMATION":
+    case "PENDING_TUTOR_REVIEW":
+    case "PENDING_LEARNER_APPROVAL":
+    case "AWAITING_LEARNER_ACKNOWLEDGEMENT":
+    case "CHANGES_REQUESTED":
       return "border-amber-200 bg-amber-50 text-amber-700";
     case "DISPUTED":
     case "CANCELLED":
@@ -153,7 +188,14 @@ export default function AdminRequestsPage() {
         api<Booking[]>("/session-bookings/admin?limit=300&offset=0"),
         api<Payment[]>("/payments/admin"),
       ]);
-      setRequests(requestRows);
+      const bookingRequestIds = new Set(bookingRows.map((booking) => booking.tutoring_request_id));
+      const orderedRequests = [...requestRows].sort((a, b) => {
+        const aPriority = a.status === "ACCEPTED" || bookingRequestIds.has(a.id) ? 1 : 0;
+        const bPriority = b.status === "ACCEPTED" || bookingRequestIds.has(b.id) ? 1 : 0;
+        if (aPriority !== bPriority) return bPriority - aPriority;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+      setRequests(orderedRequests);
       setBookings(bookingRows);
       setPayments(paymentRows);
     } catch (error) {
@@ -284,10 +326,14 @@ export default function AdminRequestsPage() {
                     kind="tutor"
                   />
                 </div>
+                <div className="grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
+                  <p><span className="font-semibold text-slate-500">Email:</span> {request.requester_email || "Not available"}</p>
+                  <p><span className="font-semibold text-slate-500">Phone:</span> {request.requester_phone || "Not available"}</p>
+                </div>
               </CardHeader>
 
               <CardContent className="space-y-5 px-5 py-5 sm:px-6">
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <div className="rounded-xl bg-slate-50 p-3">
                     <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
                       <GraduationCap className="h-4 w-4" /> Subject
@@ -301,7 +347,15 @@ export default function AdminRequestsPage() {
                       <MapPin className="h-4 w-4" /> Tutoring mode
                     </div>
                     <p className="mt-1.5 text-sm font-semibold capitalize text-slate-900">
-                      {request.tutoring_mode.replaceAll("_", " ").toLowerCase()}
+                      {(request.tutoring_mode || "Not specified").replaceAll("_", " ").toLowerCase()}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-3">
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                      <MapPin className="h-4 w-4" /> Location
+                    </div>
+                    <p className="mt-1.5 text-sm font-semibold text-slate-900">
+                      {request.location_name || "Online / not specified"}
                     </p>
                   </div>
                   <div className="rounded-xl bg-slate-50 p-3">
@@ -331,14 +385,16 @@ export default function AdminRequestsPage() {
                   <span className="text-slate-300">•</span>
                   {request.assigned_tutor_id
                     ? "Tutor assigned"
-                    : "No accepted tutor assignment yet"}
+                    : request.selected_tutor_response
+                      ? `Selected tutor response: ${request.selected_tutor_response}`
+                      : "No accepted tutor assignment yet"}
                 </div>
 
                 <div className="border-t border-slate-100 pt-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-sm font-semibold text-slate-900">
-                        Lesson bookings
+                        Bookings & monthly agreements
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         Bookings created from this request
@@ -354,7 +410,10 @@ export default function AdminRequestsPage() {
                     <div className="space-y-3">
                       {linkedBookings.map((booking) => {
                         const bookingPayments = payments.filter(
-                          (payment) => payment.booking_id === booking.id,
+                          (payment) =>
+                            payment.booking_id === booking.id ||
+                            (!!booking.monthly_arrangement_id &&
+                              payment.monthly_arrangement_id === booking.monthly_arrangement_id),
                         );
                         return (
                           <div
@@ -394,6 +453,67 @@ export default function AdminRequestsPage() {
                                 ))}
                               </div>
                             </div>
+
+                            <div className="mt-4 grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2 xl:grid-cols-4">
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Contract period</p>
+                                <p className="mt-1 text-xs font-semibold text-slate-800">
+                                  {booking.contract_start_date
+                                    ? new Date(`${booking.contract_start_date}T00:00:00`).toLocaleDateString("en-NG")
+                                    : "Not available"}
+                                  {" – "}
+                                  {booking.contract_end_date
+                                    ? new Date(`${booking.contract_end_date}T00:00:00`).toLocaleDateString("en-NG")
+                                    : "Not available"}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  {booking.contract_months ? `${booking.contract_months} month${booking.contract_months > 1 ? "s" : ""}` : "Duration unavailable"}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Monthly tutoring fee</p>
+                                <p className="mt-1 text-xs font-semibold text-slate-800">
+                                  {booking.monthly_fee_minor != null
+                                    ? (booking.monthly_fee_minor / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })
+                                    : "Not available"}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-500">Arrangement: {booking.arrangement_status || "Not created"}</p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Preferred lesson days</p>
+                                <p className="mt-1 text-xs font-semibold text-slate-800">
+                                  {booking.preferred_lesson_days?.length
+                                    ? booking.preferred_lesson_days.join(", ")
+                                    : "Not supplied"}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-500">Lesson duration: {booking.duration_minutes ? `${booking.duration_minutes} minutes` : "Not available"}</p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Agreement & payment</p>
+                                <p className="mt-1 text-xs font-semibold text-slate-800">
+                                  {booking.agreement_status || "Agreement unavailable"}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  Payment: {booking.payment_status || "Not recorded"}
+                                  {booking.payment_amount_minor != null
+                                    ? ` · ${(booking.payment_amount_minor / 100).toLocaleString("en-NG", { style: "currency", currency: "NGN" })}`
+                                    : ""}
+                                </p>
+                              </div>
+                            </div>
+                            {booking.agreement_terms && (
+                              <div className="mt-3 rounded-xl border border-slate-200 p-3">
+                                <p className="text-xs font-semibold text-slate-700">Agreed lesson schedule</p>
+                                <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
+                                  <span>First lesson: {String(booking.agreement_terms.first_lesson_date || "Awaiting tutor proposal")} {booking.agreement_terms.first_lesson_start_time ? `at ${String(booking.agreement_terms.first_lesson_start_time)}` : ""}</span>
+                                  <span>Recurring time: {booking.agreement_terms["lesson_start_time"] ? `${String(booking.agreement_terms["lesson_start_time"])} – ${String(booking.agreement_terms["lesson_end_time"] || "")}` : "Awaiting tutor proposal"}</span>
+                                  <span>Meet & greet: {booking.meet_greet_at ? new Date(booking.meet_greet_at).toLocaleString("en-NG") : "Not scheduled"}</span>
+                                </div>
+                                {booking.meeting_link && (
+                                  <p className="mt-2 break-all text-xs text-blue-700">{booking.meeting_link}</p>
+                                )}
+                              </div>
+                            )}
 
                             {booking.status === "DISPUTED" && (
                               <div className="mt-4 space-y-3 rounded-xl bg-rose-50/60 p-3">
