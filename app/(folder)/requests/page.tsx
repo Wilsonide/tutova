@@ -515,7 +515,12 @@ export default function RequestsPage() {
   // Learner booking request form.
   const [bookingRequest, setBookingRequest] = useState("");
   const [startAt, setStartAt] = useState("");
-  const [startTime, setStartTime] = useState("");
+  const [startTimeHour, setStartTimeHour] = useState("");
+  const [startTimeMinute, setStartTimeMinute] = useState("");
+  const [startTimePeriod, setStartTimePeriod] = useState<"AM" | "PM">("AM");
+  const startTime = startTimeHour && startTimeMinute
+    ? `${String((Number(startTimeHour) % 12) + (startTimePeriod === "PM" ? 12 : 0)).padStart(2, "0")}:${startTimeMinute}`
+    : "";
   const [preferredLessonDays, setPreferredLessonDays] = useState<string[]>(["MON", "WED", "FRI"]);
   const [duration, setDuration] = useState("60");
   const [contractMonths, setContractMonths] = useState("1");
@@ -1146,7 +1151,9 @@ export default function RequestsPage() {
       toast.success("Booking request sent. Your selected days are preferences only; the tutor can propose any first-lesson date/time and any recurring days/time. Payment follows mutual agreement.");
       setBookingRequest("");
       setStartAt("");
-      setStartTime("");
+      setStartTimeHour("");
+      setStartTimeMinute("");
+      setStartTimePeriod("AM");
       setDuration("60");
       setContractMonths("1");
       setPreferredLessonDays(["MON", "WED", "FRI"]);
@@ -2564,14 +2571,43 @@ export default function RequestsPage() {
               </Field>
 
               <Field label="Contract start time">
-                <Input
-                  type="time"
-                  required
-                  value={startTime}
-                  onChange={(event) => setStartTime(event.target.value)}
-                />
+                <div className="grid grid-cols-[1fr_1fr_1fr] gap-2">
+                  <select
+                    aria-label="Start time hour"
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={startTimeHour}
+                    onChange={(event) => setStartTimeHour(event.target.value)}
+                  >
+                    <option value="">Hour</option>
+                    {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((hour) => (
+                      <option key={hour} value={hour}>{hour}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Start time minute"
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={startTimeMinute}
+                    onChange={(event) => setStartTimeMinute(event.target.value)}
+                  >
+                    <option value="">Minute</option>
+                    {Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0")).map((minute) => (
+                      <option key={minute} value={minute}>{minute}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Start time AM or PM"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={startTimePeriod}
+                    onChange={(event) => setStartTimePeriod(event.target.value as "AM" | "PM")}
+                  >
+                    <option value="AM">AM</option>
+                    <option value="PM">PM</option>
+                  </select>
+                </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  Select your preferred start time (Nigeria time).
+                  Choose the hour, minutes and AM/PM (Nigeria time).
                 </p>
               </Field>
 
@@ -2644,7 +2680,9 @@ export default function RequestsPage() {
                   onClick={() => {
                     setBookingRequest("");
                     setStartAt("");
-                    setStartTime("");
+                    setStartTimeHour("");
+      setStartTimeMinute("");
+      setStartTimePeriod("AM");
                     setPreferredLessonDays(["MON", "WED", "FRI"]);
                     setDuration("60");
                     setContractMonths("1");
@@ -2880,7 +2918,9 @@ export default function RequestsPage() {
                             setCheckoutPreview(null);
                             setBookingRequest(request.id);
                             setStartAt("");
-                            setStartTime("");
+                            setStartTimeHour("");
+      setStartTimeMinute("");
+      setStartTimePeriod("AM");
                             setDuration("60");
                             setContractMonths("1");
                             setLessonNotes("");
