@@ -515,6 +515,7 @@ export default function RequestsPage() {
   // Learner booking request form.
   const [bookingRequest, setBookingRequest] = useState("");
   const [startAt, setStartAt] = useState("");
+  const [startTime, setStartTime] = useState("");
   const [preferredLessonDays, setPreferredLessonDays] = useState<string[]>(["MON", "WED", "FRI"]);
   const [duration, setDuration] = useState("60");
   const [contractMonths, setContractMonths] = useState("1");
@@ -1110,6 +1111,10 @@ export default function RequestsPage() {
       toast.error("Please select the contract start date.");
       return;
     }
+    if (!startTime) {
+      toast.error("Please select the contract start time.");
+      return;
+    }
     if (!preferredLessonDays.length) {
       toast.error("Select at least one preferred lesson day.");
       return;
@@ -1119,7 +1124,8 @@ export default function RequestsPage() {
       toast.error("The tutor must accept your tutoring request before you can submit a booking schedule.");
       return;
     }
-    const localStart = new Date(`${startAt}T00:00:00+01:00`);
+    // Interpret the selected date and time as Nigeria local time (WAT, UTC+01:00).
+    const localStart = new Date(`${startAt}T${startTime}:00+01:00`);
     if (Number.isNaN(localStart.getTime()) || localStart <= new Date()) {
       toast.error("Choose a future contract start date.");
       return;
@@ -1140,6 +1146,7 @@ export default function RequestsPage() {
       toast.success("Booking request sent. Your selected days are preferences only; the tutor can propose any first-lesson date/time and any recurring days/time. Payment follows mutual agreement.");
       setBookingRequest("");
       setStartAt("");
+      setStartTime("");
       setDuration("60");
       setContractMonths("1");
       setPreferredLessonDays(["MON", "WED", "FRI"]);
@@ -2443,12 +2450,13 @@ export default function RequestsPage() {
                 <div>
                   <p className="text-xs text-slate-500">Proposed lesson</p>
                   <p className="mt-1 font-semibold text-slate-800">
-                    {startAt
-                      ? new Date(startAt).toLocaleString("en-NG", {
+                    {startAt && startTime
+                      ? new Date(`${startAt}T${startTime}:00+01:00`).toLocaleString("en-NG", {
                           dateStyle: "medium",
                           timeStyle: "short",
+                          timeZone: "Africa/Lagos",
                         })
-                      : "Selected schedule"}{" "}
+                      : "Select a start date and time"}{" "}
                     · {duration} minutes
                   </p>
                 </div>
@@ -2555,6 +2563,18 @@ export default function RequestsPage() {
                 {startAt && <p className="mt-1 text-xs text-slate-500">Calculated end date: {new Date(new Date(`${startAt}T00:00:00+01:00`).getTime() + Number(contractMonths) * 30 * 86400000).toLocaleDateString("en-NG", {day:"numeric",month:"long",year:"numeric",timeZone:"Africa/Lagos"})}</p>}
               </Field>
 
+              <Field label="Contract start time">
+                <Input
+                  type="time"
+                  required
+                  value={startTime}
+                  onChange={(event) => setStartTime(event.target.value)}
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Select your preferred start time (Nigeria time).
+                </p>
+              </Field>
+
               {monthlyArrangementId ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
                   This lesson will be added to your existing tutoring contract.
@@ -2624,6 +2644,7 @@ export default function RequestsPage() {
                   onClick={() => {
                     setBookingRequest("");
                     setStartAt("");
+                    setStartTime("");
                     setPreferredLessonDays(["MON", "WED", "FRI"]);
                     setDuration("60");
                     setContractMonths("1");
@@ -2859,6 +2880,7 @@ export default function RequestsPage() {
                             setCheckoutPreview(null);
                             setBookingRequest(request.id);
                             setStartAt("");
+                            setStartTime("");
                             setDuration("60");
                             setContractMonths("1");
                             setLessonNotes("");
