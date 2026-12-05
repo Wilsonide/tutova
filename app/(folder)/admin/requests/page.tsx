@@ -36,6 +36,9 @@ type RequestRow = {
   status: string;
   selected_tutor_id: string | null;
   assigned_tutor_id: string | null;
+  engaged_tutor_id?: string | null;
+  engaged_at?: string | null;
+  is_general_request?: boolean;
   tutor_profile_id: string | null;
   tutor_name: string | null;
   tutor_profile_picture_url: string | null;
@@ -283,11 +286,15 @@ export default function AdminRequestsPage() {
             request.requester_role === "ADULT_LEARNER"
               ? "Adult learner"
               : "Parent";
-          const tutorSubtitle = request.assigned_tutor_id
-            ? "Assigned tutor"
-            : request.selected_tutor_id
-              ? "Selected tutor · awaiting acceptance"
-              : "Tutor matching in progress";
+          const tutorSubtitle = request.engaged_tutor_id
+            ? request.assigned_tutor_id
+              ? "Assigned · terms negotiation"
+              : "Engaged · terms being discussed"
+            : request.assigned_tutor_id
+              ? "Assigned tutor"
+              : request.selected_tutor_id
+                ? "Selected tutor · awaiting acceptance"
+                : "Tutor matching in progress";
 
           return (
             <Card
@@ -383,11 +390,13 @@ export default function AdminRequestsPage() {
                     ? "Direct tutor request"
                     : "General tutor matching"}
                   <span className="text-slate-300">•</span>
-                  {request.assigned_tutor_id
-                    ? "Tutor assigned"
-                    : request.selected_tutor_response
-                      ? `Selected tutor response: ${request.selected_tutor_response}`
-                      : "No accepted tutor assignment yet"}
+                  {request.engaged_tutor_id
+                    ? `Terms negotiation engaged since ${request.engaged_at ? new Date(request.engaged_at).toLocaleString("en-NG") : "time unavailable"}`
+                    : request.assigned_tutor_id
+                      ? "Tutor assigned"
+                      : request.selected_tutor_response
+                        ? `Selected tutor response: ${request.selected_tutor_response}`
+                        : "No accepted tutor assignment yet"}
                 </div>
 
                 <div className="border-t border-slate-100 pt-4">

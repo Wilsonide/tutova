@@ -35,6 +35,10 @@ import {
 type RequestRow = TutoringRequest & {
   selected_tutor_id?: string | null;
   assigned_tutor_id?: string | null;
+  is_general_request?: boolean;
+  engaged_tutor_id?: string | null;
+  engaged_at?: string | null;
+  is_engaged_by_me?: boolean;
   requester_first_name?: string;
   requester_last_name?: string;
   requester_profile_picture_url?: string | null;
@@ -49,6 +53,9 @@ type MatchingTutor = {
   tutor_user_id: string;
   tutor_profile_id?: string | null;
   response_decision?: "ACCEPTED" | "DECLINED" | null;
+  engaged_tutor_id?: string | null;
+  engaged_at?: string | null;
+  is_engaged?: boolean;
   first_name: string;
   last_name: string;
   bio: string | null;
@@ -295,6 +302,10 @@ function getRequesterType(request: RequestRow) {
 }
 
 function getRequestStatusDescription(request: RequestRow) {
+  if (request.status === "ACCEPTED" && request.engaged_tutor_id) {
+    return "A tutor is engaged and the booking terms are being negotiated. If you do not reach an agreement, the request will reopen and matched tutors will be notified.";
+  }
+
   if (request.status === "ACCEPTED") {
     return "A tutor has been selected for this request. You can now arrange the lesson.";
   }
@@ -311,8 +322,12 @@ function getRequestStatusDescription(request: RequestRow) {
     return "Your direct request has been sent to the selected tutor. The tutor must accept it before you can schedule a lesson and make payment.";
   }
 
+  if (request.status === "OPEN" && request.engaged_tutor_id) {
+    return "A tutor is currently engaged in discussing the tutoring terms with you. Other matched tutors are temporarily restricted. If you do not reach an agreement, the request will reopen.";
+  }
+
   if (request.status === "OPEN") {
-    return "Your request is open. Tutors can express interest, and you can select one of the tutors who accepts.";
+    return "Your request is open and has been sent to all matched tutors. You can follow their responses and the request will be locked to the first tutor who engages.";
   }
 
   if (request.status === "CANCELLED") {
@@ -1061,7 +1076,7 @@ export default function RequestsPage() {
         decision === "ACCEPT"
           ? selectedRequest?.selected_tutor_id
             ? "Direct tutoring request accepted"
-            : "Interest sent. The learner can now review and select you."
+            : "You are now the engaged tutor. Other matched tutors are temporarily restricted."
           : selectedRequest?.selected_tutor_id
             ? "Direct tutoring request declined"
             : "Request declined",
@@ -1070,6 +1085,21 @@ export default function RequestsPage() {
       await load();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not respond");
+    }
+  }
+
+  async function withdrawEngagement(id: string) {
+    setBusy(true);
+    try {
+      await api(`/tutoring-requests/${encodeURIComponent(id)}/withdraw`, {
+        method: "POST",
+      });
+      toast.success("You withdrew from the request. It is open again and matched tutors have been notified.");
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not withdraw from the request");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1302,6 +1332,7 @@ export default function RequestsPage() {
           .flatMap((request) => [
             request.assigned_tutor_id,
             request.selected_tutor_id,
+            request.engaged_tutor_id,
           ])
           .filter((value): value is string => Boolean(value)),
       ),
@@ -1428,9 +1459,12 @@ export default function RequestsPage() {
                     (booking) => booking.tutoring_request_id === request.id,
                   ),
                 );
-                const isDirectRequest = Boolean(request.selected_tutor_id);
+                const isDirectRequest = request.is_general_request === false;
                 const hasResponded = Boolean(request.my_response);
-                const canRespond = request.status === "OPEN" && !hasResponded;
+                const canRespond =
+                  request.status === "OPEN" &&
+                  !hasResponded &&
+                  (!request.engaged_tutor_id || request.is_engaged_by_me);
                 const hasPendingTutorBooking = requestBookings.some(
                   (booking) => booking.status === "PENDING_TUTOR_CONFIRMATION",
                 );
@@ -1476,6 +1510,11 @@ export default function RequestsPage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                           <Badge>{request.status.replaceAll("_", " ")}</Badge>
+                          {request.status === "OPEN" && request.engaged_tutor_id && (
+                            <Badge className="border-amber-200 bg-amber-50 text-amber-800">
+                              {request.is_engaged_by_me ? "You are engaged" : "Engaged by another tutor"}
+                            </Badge>
+                          )}
                           <Badge className="border-slate-200 bg-white text-slate-600">
                             {request.tutoring_mode.replaceAll("_", " ")}
                           </Badge>
@@ -1545,6 +1584,32 @@ export default function RequestsPage() {
                             </div>
                           )}
 
+                          {request.status === "OPEN" &&
+                            request.engaged_tutor_id &&
+                            !request.is_engaged_by_me && (
+                              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
+                                This request is currently engaged with another tutor. You can follow its progress, but responses are temporarily locked. If the parties do not agree on the terms, the request will reopen and matched tutors will be notified.
+                              </div>
+                            )}
+
+                          {request.status === "OPEN" &&
+                            request.engaged_tutor_id &&
+                            request.is_engaged_by_me && (
+                              <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm leading-6 text-emerald-900 sm:flex-row sm:items-center sm:justify-between">
+                                <p>You are the tutor currently engaged with this request. Continue discussing the tutoring terms with the learner.</p>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() => void withdrawEngagement(request.id)}
+                                  className="shrink-0 border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                                >
+                                  Withdraw & reopen request
+                                </Button>
+                              </div>
+                            )}
+
                           {request.status === "OPEN" && hasResponded && (
                             <div
                               className={`rounded-xl p-3 text-sm leading-6 ${request.my_response === "ACCEPTED" ? "border border-emerald-100 bg-emerald-50 text-emerald-900" : "border border-slate-200 bg-slate-50 text-slate-700"}`}
@@ -1552,26 +1617,27 @@ export default function RequestsPage() {
                               {request.my_response === "ACCEPTED"
                                 ? isDirectRequest
                                   ? "You accepted this direct request. The learner can now arrange a lesson and complete payment."
-                                  : "You expressed interest. The learner will review your response and may select you."
+                                  : "You are currently engaged with this request. You are the only tutor who can continue while the learner and you discuss the terms."
                                 : "You declined this request. It will remain in your request history."}
                             </div>
                           )}
 
                           {request.status === "ACCEPTED" && (
-                            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                            <div className={`rounded-xl p-3 ${request.is_engaged_by_me ? "border border-emerald-200 bg-emerald-50" : "border border-amber-200 bg-amber-50"}`}>
                               <div className="flex items-start gap-2">
-                                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+                                <CheckCircle2 className={`mt-0.5 h-5 w-5 shrink-0 ${request.is_engaged_by_me ? "text-emerald-700" : "text-amber-700"}`} />
                                 <div>
-                                  <p className="text-sm font-semibold text-emerald-950">
-                                    {isDirectRequest
-                                      ? "You accepted this direct request"
-                                      : "The learner selected you"}
+                                  <p className={`text-sm font-semibold ${request.is_engaged_by_me ? "text-emerald-950" : "text-amber-950"}`}>
+                                    {request.is_engaged_by_me
+                                      ? isDirectRequest
+                                        ? "You accepted this direct request"
+                                        : "You are the engaged tutor"
+                                      : "This request is engaged with another tutor"}
                                   </p>
-                                  <p className="mt-1 text-xs leading-5 text-emerald-800">
-                                    The learner can now propose a lesson time
-                                    and pay for the contract. Any resulting
-                                    booking request will appear beside this
-                                    tutoring request.
+                                  <p className={`mt-1 text-xs leading-5 ${request.is_engaged_by_me ? "text-emerald-800" : "text-amber-800"}`}>
+                                    {request.is_engaged_by_me
+                                      ? "Continue the booking and agreement process with the learner. If the parties do not agree, the request will reopen and matched tutors will be notified."
+                                      : "The learner and another matched tutor are discussing the terms. You can follow the request progress, but it is unavailable for new responses unless the request reopens."}
                                   </p>
                                 </div>
                               </div>
@@ -2752,6 +2818,9 @@ export default function RequestsPage() {
                         {request.status === "ACCEPTED" && (
                           <Badge>Tutor accepted</Badge>
                         )}
+                        {request.status === "OPEN" && request.engaged_tutor_id && (
+                          <Badge className="border-amber-200 bg-amber-50 text-amber-800">Under discussion</Badge>
+                        )}
 
                         {request.status === "OPEN" &&
                           request.selected_tutor_response === "DECLINED" && (
@@ -2771,10 +2840,12 @@ export default function RequestsPage() {
                     )}
                     {user?.role !== "TUTOR" &&
                       (request.assigned_tutor_id ||
-                        request.selected_tutor_id) &&
+                        request.selected_tutor_id ||
+                        request.engaged_tutor_id) &&
                       (() => {
                         const tutorId = (request.assigned_tutor_id ||
-                          request.selected_tutor_id) as string;
+                          request.selected_tutor_id ||
+                          request.engaged_tutor_id) as string;
                         const tutor = tutorProfiles[tutorId];
                         return (
                           <div className="mt-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3">
@@ -2795,7 +2866,9 @@ export default function RequestsPage() {
                               <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
                                 {request.assigned_tutor_id
                                   ? "Your assigned tutor"
-                                  : "Tutor selected"}
+                                  : request.engaged_tutor_id
+                                    ? "Tutor discussing terms"
+                                    : "Tutor selected"}
                               </p>
                               <p className="truncate text-sm font-semibold text-slate-900">
                                 {tutor?.full_name ||
@@ -3081,11 +3154,18 @@ export default function RequestsPage() {
                                     </div>
                                   </div>
 
-                                  <Badge>
-                                    {tutor.match_level === "STRONG"
-                                      ? "Strong match"
-                                      : "Partial match"}
-                                  </Badge>
+                                  <div className="flex flex-wrap gap-2">
+                                    <Badge>
+                                      {tutor.match_level === "STRONG"
+                                        ? "Strong match"
+                                        : "Partial match"}
+                                    </Badge>
+                                    {tutor.is_engaged && (
+                                      <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800">
+                                        Engaged with your request
+                                      </Badge>
+                                    )}
+                                  </div>
                                 </div>
 
                                 {tutor.bio && (
@@ -3221,11 +3301,13 @@ export default function RequestsPage() {
                                 )}
                                 {request.status === "OPEN" &&
                                   !request.selected_tutor_id &&
-                                  tutor.response_decision === "ACCEPTED" && (
+                                  tutor.response_decision === "ACCEPTED" &&
+                                  (!request.engaged_tutor_id ||
+                                    request.engaged_tutor_id === tutor.tutor_profile_id) && (
                                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 p-3">
                                       <p className="text-sm text-emerald-800">
-                                        This tutor is interested in your
-                                        request.
+                                        This tutor is engaged with your
+                                        request and is the only tutor who can continue while terms are discussed.
                                       </p>
                                       <Button
                                         size="sm"
@@ -3237,7 +3319,7 @@ export default function RequestsPage() {
                                           )
                                         }
                                       >
-                                        Select this tutor
+                                        Continue with this tutor
                                       </Button>
                                     </div>
                                   )}

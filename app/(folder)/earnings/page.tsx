@@ -30,6 +30,11 @@ type Payout = {
   status: string;
   created_at: string;
 };
+type PayoutReadiness = {
+  payouts_enabled: boolean;
+  payment_provider: string;
+  message: string;
+};
 type EarningsSummary = {
   currency: string;
   total_contract_amount_minor: number;
@@ -51,6 +56,7 @@ export default function EarningsPage() {
   const [bankName, setBankName] = useState("");
   const [savedBank, setSavedBank] = useState<{ bank_name: string; account_last4: string } | null>(null);
   const [banks, setBanks] = useState<{ name: string }[]>([]);
+  const [payoutReadiness, setPayoutReadiness] = useState<PayoutReadiness | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -70,14 +76,29 @@ export default function EarningsPage() {
 
   useEffect(() => {
     void load();
-    api<{ account_name?: string; bank_name?: string; account_last4?: string }>("/payments/payout-destination")
-      .then((value) => {
-        setAccountName(value.account_name || "");
-        if (value.bank_name && value.account_last4) {
-          setSavedBank({ bank_name: value.bank_name, account_last4: value.account_last4 });
+    api<PayoutReadiness>("/payments/payout-readiness")
+      .then(async (readiness) => {
+        setPayoutReadiness(readiness);
+        if (!readiness.payouts_enabled) return;
+        const [destination, bankDirectory] = await Promise.all([
+          api<{ account_name?: string; bank_name?: string; account_last4?: string }>("/payments/payout-destination").catch(() => null),
+          api<{ name: string }[]>("/payments/banks").catch(() => []),
+        ]);
+        setBanks(bankDirectory);
+        if (destination) {
+          setAccountName(destination.account_name || "");
+          if (destination.bank_name && destination.account_last4) {
+            setSavedBank({ bank_name: destination.bank_name, account_last4: destination.account_last4 });
+          }
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        setPayoutReadiness({
+          payouts_enabled: false,
+          payment_provider: "UNKNOWN",
+          message: "Payout setup status is currently unavailable. Your earnings remain recorded; contact Tutova support before expecting a bank transfer.",
+        });
+      });
   }, []);
 
   async function saveBank(event: React.FormEvent) {
@@ -157,7 +178,7 @@ export default function EarningsPage() {
           {eligible.length ? eligible.map((item) => (
             <div key={`${item.payment_id}-${item.earning_period_start ?? "legacy"}`} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 py-3 last:border-0">
               <div><p className="font-semibold text-[#102A56]">{money(item.available_amount_minor, item.currency)}</p><p className="text-xs text-slate-500">{item.earning_period_start ? `Earning period ${new Date(item.earning_period_start).toLocaleDateString()} – ${new Date(item.earning_period_end ?? item.earning_period_start).toLocaleDateString()}` : `Booking ${item.booking_id?.slice(0, 8) ?? "—"}`} · Payment {item.payment_id.slice(0, 8)}</p></div>
-              <Button size="sm" disabled={busy} onClick={() => void request(item)}>Request payout</Button>
+              <Button size="sm" disabled={busy || !payoutReadiness?.payouts_enabled} onClick={() => void request(item)}>Request payout</Button>
             </div>
           )) : <p className="py-5 text-sm text-slate-500">No eligible payouts yet. Each month's share remains held until that month ends and all lessons scheduled in that month are completed, acknowledged and clear of unresolved disputes or reviews.</p>}
           <p className="mt-3 text-xs text-slate-500">The monthly earnings figure is an accrual display. A month's payout becomes eligible only after month-end and completion acknowledgement for all lessons in that month.</p>
@@ -168,6 +189,17 @@ export default function EarningsPage() {
         <Card>
           <CardHeader><CardTitle>Payout bank account</CardTitle></CardHeader>
           <CardContent>
+            {!payoutReadiness?.payouts_enabled ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+                <p className="font-semibold">Bank payouts are not set up yet</p>
+                <p className="mt-1">
+                  {payoutReadiness?.message || "Tutova is completing its business bank and transfer configuration. Your earnings and successful learner payments will continue to be recorded, but no bank disbursement can be requested yet."}
+                </p>
+                <p className="mt-2 text-xs text-amber-800">
+                  This does not affect learner checkout or payment verification.
+                </p>
+              </div>
+            ) : (
             <form onSubmit={saveBank} className="space-y-3">
               {savedBank && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Current destination: <strong>{savedBank.bank_name}</strong> · account ending in <strong>{savedBank.account_last4}</strong></p>}
               <Field label="Account name"><Input required value={accountName} onChange={(event) => setAccountName(event.target.value)} /></Field>
@@ -186,8 +218,9 @@ export default function EarningsPage() {
                 </select>
                 {!banks.length && <p className="mt-1 text-xs text-slate-500">Bank directory is unavailable. Refresh the page to try again.</p>}
               </Field>
-              <Button disabled={busy}>Save payout destination</Button>
+              <Button disabled={busy || !banks.length}>Save payout destination</Button>
             </form>
+            )}
           </CardContent>
         </Card>
         <Card>

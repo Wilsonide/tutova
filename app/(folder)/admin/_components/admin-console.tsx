@@ -83,6 +83,17 @@ type Referee = {
   safeguarding_review_reasons?: string[];
 };
 
+type BusinessPayoutConfig = {
+  business_legal_name: string;
+  payouts_enabled: boolean;
+  can_enable: boolean;
+  provider: string;
+  provider_mode: string;
+  ngn_balance_minor: number | null;
+  checks: Record<string, boolean>;
+  provider_error: string | null;
+  message: string;
+};
 type PayoutStatus = "REQUESTED" | "PROCESSING" | "PAID" | "FAILED" | "REVERSED";
 
 type Payout = {
@@ -360,8 +371,21 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
   const [openingBackgroundDocument, setOpeningBackgroundDocument] = useState<string | null>(null);
 
   const [payouts, setPayouts] = useState<Payout[]>([]);
+  const [payoutsEnabled, setPayoutsEnabled] = useState(false);
+  const [payoutReadinessMessage, setPayoutReadinessMessage] = useState(
+    "Checking business payout configuration…",
+  );
 
   const [payoutPeriodStart, setPayoutPeriodStart] = useState("");
+  const [businessPayoutConfig, setBusinessPayoutConfig] = useState<BusinessPayoutConfig | null>(null);
+  const [businessPayoutBusy, setBusinessPayoutBusy] = useState(false);
+  const [businessLegalName, setBusinessLegalName] = useState("Tutova Learning Ltd");
+  const [businessConfirmations, setBusinessConfirmations] = useState({
+    registered_business_confirmed: false,
+    transfers_enabled_confirmed: false,
+    settlement_account_confirmed: false,
+    webhook_configured_confirmed: false,
+  });
 
   const [preparingMonthlyPayouts, setPreparingMonthlyPayouts] = useState(false);
 
@@ -414,6 +438,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
 
   const [statusConfirmation, setStatusConfirmation] =
     useState<TutorStatusConfirmation | null>(null);
+  const [statusReason, setStatusReason] = useState("");
 
   const [refundPaymentId, setRefundPaymentId] = useState("");
 
@@ -457,11 +482,13 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
           payoutResult,
           refundResult,
           tutorDirectoryResult,
+          payoutReadinessResult,
         ] = await Promise.allSettled([
           api<Verification[]>("/verification/admin/pending?limit=100"),
           api<Payout[]>("/payments/admin/payouts"),
           api<Refund[]>("/payments/admin/refunds"),
           api<AdminTutorList>(`/admin/tutors?page=1&per_page=${PAGE_SIZE}`),
+          api<{ payouts_enabled: boolean; message: string }>("/payments/payout-readiness"),
         ]);
 
         const errors: string[] = [];
@@ -482,6 +509,15 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
           setRefunds(refundResult.value);
         } else {
           errors.push("refund records");
+        }
+
+        if (payoutReadinessResult.status === "fulfilled") {
+          setPayoutsEnabled(payoutReadinessResult.value.payouts_enabled);
+          setPayoutReadinessMessage(payoutReadinessResult.value.message);
+        } else {
+          setPayoutsEnabled(false);
+          setPayoutReadinessMessage("Payout configuration could not be verified. Transfers remain disabled.");
+          errors.push("payout readiness");
         }
 
         if (tutorDirectoryResult.status === "fulfilled") {
@@ -529,6 +565,48 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       setLoading(false);
     }
   }, [isAdmin, load]);
+
+  const loadBusinessPayoutConfig = useCallback(async () => {
+    if (!isAdmin || section !== "payments") return;
+    try {
+      const result = await api<BusinessPayoutConfig>("/payments/admin/payout-configuration");
+      setBusinessPayoutConfig(result);
+      setBusinessLegalName(result.business_legal_name);
+      setBusinessConfirmations({
+        registered_business_confirmed: result.checks.registered_business_confirmed,
+        transfers_enabled_confirmed: result.checks.transfers_enabled_confirmed,
+        settlement_account_confirmed: result.checks.settlement_account_confirmed,
+        webhook_configured_confirmed: result.checks.webhook_configured_confirmed,
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load business payout setup");
+    }
+  }, [isAdmin, section]);
+
+  useEffect(() => {
+    void loadBusinessPayoutConfig();
+  }, [loadBusinessPayoutConfig]);
+
+  async function saveBusinessPayoutConfig(enable: boolean) {
+    setBusinessPayoutBusy(true);
+    try {
+      await api("/payments/admin/payout-configuration", {
+        method: "PUT",
+        body: JSON.stringify({
+          business_legal_name: businessLegalName,
+          ...businessConfirmations,
+          payouts_enabled: enable,
+        }),
+      });
+      toast.success(enable ? "Business tutor payouts enabled" : "Business tutor payouts disabled");
+      await loadBusinessPayoutConfig();
+      await load(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update payout configuration");
+    } finally {
+      setBusinessPayoutBusy(false);
+    }
+  }
 
   async function review(id: string, decision: ReviewDecision) {
     const reviewNotes = (notes[id] || "").trim();
@@ -656,7 +734,11 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
     }
   }
 
-  async function updateTutorStatus(tutor: AdminTutor, status: UserStatus) {
+  async function updateTutorStatus(
+    tutor: AdminTutor,
+    status: UserStatus,
+    reason?: string,
+  ) {
     if (tutor.status === status) return;
 
     setBusyTutor(tutor.user_id);
@@ -697,16 +779,22 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
   ) {
     if (tutor.status === status) return;
 
+    setStatusReason("");
     setStatusConfirmation({ tutor, status });
   }
 
   async function confirmTutorStatusChange() {
     if (!statusConfirmation) return;
 
+    if (!statusReason.trim()) {
+      toast.error("Provide a clear reason for this account action.");
+      return;
+    }
+
     await updateTutorStatus(
       statusConfirmation.tutor,
-
       statusConfirmation.status,
+      statusReason,
     );
   }
 
@@ -1017,6 +1105,27 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
               You can reactivate the account later from tutor management.
             </p>
 
+            <div className="mt-5">
+              <label
+                htmlFor="tutor-status-reason"
+                className="mb-2 block text-sm font-semibold text-slate-800"
+              >
+                Reason for this action
+              </label>
+              <textarea
+                id="tutor-status-reason"
+                value={statusReason}
+                onChange={(event) => setStatusReason(event.target.value)}
+                rows={4}
+                maxLength={1000}
+                placeholder="Explain why this tutor account is being suspended or deactivated. This explanation will be included in the tutor's email."
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                This reason is saved with the account status and sent to the tutor by email.
+              </p>
+            </div>
+
             <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button
                 type="button"
@@ -1029,7 +1138,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
 
               <Button
                 type="button"
-                disabled={confirmationBusy}
+                disabled={confirmationBusy || statusReason.trim().length < 5}
                 onClick={() => void confirmTutorStatusChange()}
                 className={
                   confirmationStatus === "SUSPENDED"
@@ -1911,13 +2020,79 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       {section === "payments" && (
         <section id="payouts" className="mt-6 scroll-mt-24 space-y-4">
           <Card>
+            <CardHeader>
+              <CardTitle>Business payout configuration</CardTitle>
+              <p className="text-sm text-slate-500">Complete and explicitly activate Tutova's Paystack transfer setup. This is separate from tutors adding their own receiving bank accounts.</p>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Provider</p><p className="font-semibold">{businessPayoutConfig?.provider || "Checking…"}</p></div>
+                <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Paystack key mode</p><p className="font-semibold">{businessPayoutConfig?.provider_mode || "Unknown"}</p></div>
+                <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Available NGN balance</p><p className="font-semibold">{businessPayoutConfig?.ngn_balance_minor == null ? "Unavailable" : money(businessPayoutConfig.ngn_balance_minor, "NGN")}</p></div>
+              </div>
+              <Field label="Registered business legal name">
+                <input value={businessLegalName} onChange={(event) => setBusinessLegalName(event.target.value)} className="h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" maxLength={180} />
+              </Field>
+              <div className="space-y-3">
+                {([
+                  ["registered_business_confirmed", "Tutova's Paystack business profile is registered (not a starter business)."],
+                  ["transfers_enabled_confirmed", "Paystack has enabled Transfers for this integration and there is no payout hold."],
+                  ["settlement_account_confirmed", "Tutova's business settlement bank account is correctly configured in Paystack."],
+                  ["webhook_configured_confirmed", "The production Paystack webhook points to the deployed Tutova API /payments/webhook endpoint."],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="flex items-start gap-3 text-sm text-slate-700">
+                    <input type="checkbox" checked={businessConfirmations[key]} onChange={(event) => setBusinessConfirmations((current) => ({ ...current, [key]: event.target.checked }))} className="mt-1" />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="rounded-lg border border-slate-200 p-3 text-sm">
+                <p className="font-semibold text-[#102A56]">Live checks</p>
+                {Object.entries(businessPayoutConfig?.checks || {}).map(([key, passed]) => (
+                  <div key={key} className="flex items-center justify-between gap-3 py-1">
+                    <span className="text-slate-600">{key.replaceAll("_", " ")}</span>
+                    <Badge>{passed ? "Passed" : "Not passed"}</Badge>
+                  </div>
+                ))}
+                {businessPayoutConfig?.provider_error && <p className="mt-2 text-sm text-red-700">{businessPayoutConfig.provider_error}</p>}
+                <p className="mt-2 text-xs text-slate-500">{businessPayoutConfig?.message || "Checking provider configuration…"}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={businessPayoutBusy} onClick={() => void loadBusinessPayoutConfig()}>Refresh Paystack checks</Button>
+                {businessPayoutConfig?.payouts_enabled ? (
+                  <Button type="button" variant="destructive" disabled={businessPayoutBusy} onClick={() => void saveBusinessPayoutConfig(false)}>Disable tutor payouts</Button>
+                ) : (
+                  <Button type="button" disabled={
+                    businessPayoutBusy ||
+                    !businessPayoutConfig?.checks.provider_configured ||
+                    !businessPayoutConfig?.checks.provider_api_reachable ||
+                    !businessPayoutConfig?.checks.bank_directory_available ||
+                    !businessPayoutConfig?.checks.ngn_balance_available ||
+                    !businessPayoutConfig?.checks.deployment_payouts_gate ||
+                    !Object.values(businessConfirmations).every(Boolean)
+                  } onClick={() => void saveBusinessPayoutConfig(true)}>Explicitly enable tutor payouts</Button>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">Enabling is blocked unless the deployment kill switch, Paystack API checks and all four business confirmations pass. The admin confirmation does not replace Paystack's own business approval.</p>
+            </CardContent>
+          </Card>
+          {!payoutsEnabled && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+              <p className="font-semibold">Tutor bank disbursements are not enabled</p>
+              <p className="mt-1">{payoutReadinessMessage}</p>
+              <p className="mt-1 text-xs text-amber-800">
+                Payment collection, verification, refunds and earnings records remain separate from tutor transfers.
+              </p>
+            </div>
+          )}
+          <Card>
             <CardHeader><CardTitle>Prepare monthly tutor payouts</CardTitle></CardHeader>
             <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex-1">
                 <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="payout-period-start">Select any date in the earning month</label>
                 <input id="payout-period-start" type="date" value={payoutPeriodStart} onChange={(event) => setPayoutPeriodStart(event.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
               </div>
-              <Button type="button" disabled={preparingMonthlyPayouts || !payoutPeriodStart} onClick={() => void prepareMonthlyPayouts()}>
+              <Button type="button" disabled={!payoutsEnabled || preparingMonthlyPayouts || !payoutPeriodStart} onClick={() => void prepareMonthlyPayouts()}>
                 {preparingMonthlyPayouts ? "Preparing…" : "Prepare eligible monthly payouts"}
               </Button>
             </CardContent>
@@ -1997,7 +2172,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
                         {payout.status === "REQUESTED" && (
                           <Button
                             size="sm"
-                            disabled={isBusy}
+                            disabled={!payoutsEnabled || isBusy}
                             onClick={() => void processPayout(payout)}
                           >
                             {isBusy ? "Processing..." : "Process payout"}
@@ -2020,7 +2195,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={isBusy}
+                            disabled={!payoutsEnabled || isBusy}
                             onClick={() => void retryPayout(payout)}
                           >
                             {isBusy ? "Retrying..." : "Retry payout"}
