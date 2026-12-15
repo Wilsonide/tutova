@@ -60,7 +60,9 @@ const tutorNav = [
 ];
 
 const adminNav = [
-  { href: "/admin", label: "Overview", icon: LayoutDashboard },
+  { href: "/admin", label: "Tutor management", icon: Users },
+  { href: "/admin/verification", label: "Tutor verifications", icon: ShieldCheck },
+  { href: "/admin/payments", label: "Payments & payouts", icon: Wallet },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/admin/requests", label: "Tutoring requests", icon: Users },
   { href: "/admin/progress", label: "Progress oversight", icon: ChartNoAxesColumn },
@@ -73,10 +75,9 @@ const adminNav = [
 ];
 
 function isActivePath(path: string, href: string) {
-  if (href === "/dashboard") {
-    return path === href;
-  }
-
+  // Admin destinations are sibling pages. Treating /admin as a parent
+  // incorrectly highlighted Tutor management on every admin sub-page.
+  if (href === "/admin" || href === "/dashboard") return path === href;
   return path === href || path.startsWith(`${href}/`);
 }
 
@@ -333,10 +334,10 @@ export function AppShell({
 
     return [
       "group relative flex min-h-11 items-center gap-3 rounded-xl px-3.5 py-2.5",
-      "text-[13px] font-semibold transition-all duration-200",
+      "text-[13px] font-medium transition-colors duration-150",
       active
-        ? "bg-[#EDF4FF] text-[#1769D2]"
-        : "text-[#66758A] hover:bg-[#F6F8FB] hover:text-[#102A56]",
+        ? "bg-[#EAF2FF] font-semibold text-[#145FC0] shadow-[inset_0_0_0_1px_rgba(23,105,210,0.10)]"
+        : "text-[#64748B] hover:bg-[#F4F7FB] hover:text-[#102A56]",
     ].join(" ");
   };
 
@@ -430,7 +431,8 @@ export function AppShell({
           <Brand />
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-7">
+        <div className="flex-1 overflow-y-auto px-3.5 py-6">
+          {isAdmin && <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#98A3B4]">Administration</p>}
           {renderNavigation()}
 
           <div className="my-7 border-t border-[#EDF0F5]" />
@@ -509,7 +511,7 @@ export function AppShell({
         </header>
 
         {/* Page content */}
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-7 sm:px-7 sm:py-9 xl:px-10">
+        <main className="mx-auto w-full max-w-[1560px] px-4 py-7 sm:px-7 sm:py-9 xl:px-10 2xl:px-12">
           <div className="mb-7 sm:mb-8">
             <h1 className="page-heading">{title}</h1>
 

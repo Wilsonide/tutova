@@ -1,3 +1,6 @@
+"use client";
+
+import { usePathname } from "next/navigation";
 import SiteHeader from "@/components/site-header";
 
 export default function RootLayout({
@@ -5,6 +8,13 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const isAdminArea = pathname === "/admin" || pathname.startsWith("/admin/");
+
+  if (isAdminArea) {
+    return <>{children}</>;
+  }
+
   return (
     <>
       <SiteHeader />

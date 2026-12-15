@@ -205,6 +205,8 @@ type AdminTutor = {
 };
 
 type TutorPane =
+  | "all"
+  | "verified"
   | "incomplete_profiles"
   | "incomplete_verification"
   | "pending_verification";
@@ -265,14 +267,14 @@ function formatDate(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? "Unavailable" : date.toLocaleString();
 }
 
-function formatRate(value: number | null) {
+function formatMonthlyFee(value: number | null) {
   if (value === null || value === undefined) return "Not set";
 
   return `₦${Number(value).toLocaleString("en-NG", {
     minimumFractionDigits: 2,
 
     maximumFractionDigits: 2,
-  })} / hour`;
+  })} / month`;
 }
 
 function formatList(values: string[] | null | undefined) {
@@ -399,7 +401,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
 
   const [tutorPage, setTutorPage] = useState(1);
 
-  const [tutorPane, setTutorPane] = useState<TutorPane>("pending_verification");
+  const [tutorPane, setTutorPane] = useState<TutorPane>("all");
 
   const filteredTutors = useMemo(() => {
     const query = tutorSearch.trim().toLowerCase();
@@ -416,13 +418,17 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       const matchesStatus =
         !tutorStatusFilter || tutor.status === tutorStatusFilter;
       const matchesPane =
-        tutorPane === "incomplete_profiles"
-          ? !tutor.profile_completed
-          : tutorPane === "incomplete_verification"
-            ? tutor.profile_completed && !tutor.verification_completed
-            : tutor.profile_completed &&
-              tutor.verification_completed &&
-              tutor.ready_for_verification;
+        tutorPane === "all"
+          ? true
+          : tutorPane === "verified"
+            ? tutor.verification_status === "APPROVED"
+            : tutorPane === "incomplete_profiles"
+              ? !tutor.profile_completed
+              : tutorPane === "incomplete_verification"
+                ? tutor.profile_completed && !tutor.verification_completed
+                : tutor.profile_completed &&
+                  tutor.verification_completed &&
+                  tutor.ready_for_verification;
 
       return matchesSearch && matchesStatus && matchesPane;
     });
@@ -484,11 +490,21 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
           tutorDirectoryResult,
           payoutReadinessResult,
         ] = await Promise.allSettled([
-          api<Verification[]>("/verification/admin/pending?limit=100"),
-          api<Payout[]>("/payments/admin/payouts"),
-          api<Refund[]>("/payments/admin/refunds"),
-          api<AdminTutorList>(`/admin/tutors?page=1&per_page=${PAGE_SIZE}`),
-          api<{ payouts_enabled: boolean; message: string }>("/payments/payout-readiness"),
+          section === "verification"
+            ? api<Verification[]>("/verification/admin/pending?limit=100")
+            : Promise.resolve([] as Verification[]),
+          section === "payments"
+            ? api<Payout[]>("/payments/admin/payouts")
+            : Promise.resolve([] as Payout[]),
+          section === "payments"
+            ? api<Refund[]>("/payments/admin/refunds")
+            : Promise.resolve([] as Refund[]),
+          section === "tutors"
+            ? api<AdminTutorList>(`/admin/tutors?page=1&per_page=100`)
+            : Promise.resolve({ items: [], total: 0, page: 1, per_page: 100, total_pages: 0 } as AdminTutorList),
+          section === "payments"
+            ? api<{ payouts_enabled: boolean; message: string }>("/payments/payout-readiness")
+            : Promise.resolve({ payouts_enabled: false, message: "" }),
         ]);
 
         const errors: string[] = [];
@@ -530,7 +546,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
               const remainingPages = await Promise.all(
                 Array.from({ length: totalPages - 1 }, (_, index) =>
                   api<AdminTutorList>(
-                    `/admin/tutors?page=${index + 2}&per_page=${PAGE_SIZE}`,
+                    `/admin/tutors?page=${index + 2}&per_page=100`,
                   ),
                 ),
               );
@@ -555,7 +571,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       }
     },
 
-    [],
+    [section],
   );
 
   useEffect(() => {
@@ -747,7 +763,12 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       await api(`/admin/tutors/${tutor.user_id}/status`, {
         method: "PATCH",
 
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status,
+          ...(status === "SUSPENDED" || status === "INACTIVE"
+            ? { reason: reason?.trim() }
+            : {}),
+        }),
       });
 
       toast.success(
@@ -1036,15 +1057,13 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
 
   return (
     <AppShell
-      title="Admin console"
-      description="Manage tutors, verification reviews, payouts and payment refunds."
+      title={section === "payments" ? "Payments & payouts" : section === "verification" ? "Tutor verification" : "Tutor management"}
+      description={section === "payments"
+        ? "Monitor tutor payouts, transfer readiness and payment refunds."
+        : section === "verification"
+          ? "Review tutor identity, qualifications and safeguarding requirements."
+          : "Manage tutor accounts, profile completion and account status."}
     >
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Button asChild variant="outline"><Link href="/admin/requests">Review tutoring requests</Link></Button>
-        <Button asChild variant="outline"><Link href="/admin/progress">Review lesson progress reports</Link></Button>
-        <Button asChild variant="outline"><Link href="/agreements">Review tutoring agreements</Link></Button>
-      </div>
-
       {/* Tutor status confirmation modal */}
 
       {statusConfirmation && (
@@ -1157,12 +1176,8 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
         </div>
       )}
 
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500">
-          Administration workspace. Choose a section to manage tutors,
-          verification, or financial operations.
-        </p>
-
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <p className="text-xs font-medium text-slate-500">{section === "verification" ? "Verification review queue" : section === "tutors" ? "Tutor directory" : "Financial operations"}</p>
         <Button
           variant="outline"
           size="sm"
@@ -1173,49 +1188,50 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
         </Button>
       </div>
 
-      <nav
-        aria-label="Admin sections"
-        className="mb-6 grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm sm:grid-cols-3"
-      >
-        {[
-          { href: "/admin", label: "Tutor management", key: "tutors" },
-          {
-            href: "/admin/verification",
-            label: "Verification",
-            key: "verification",
-          },
-          { href: "/admin/payments", label: "Payments", key: "payments" },
-        ].map((item) => (
-          <Link
-            key={item.key}
-            href={item.href}
-            aria-current={section === item.key ? "page" : undefined}
-            className={`rounded-xl px-4 py-3 text-center text-sm font-semibold transition-colors ${section === item.key ? "bg-[#102A56] text-white shadow-sm" : "text-slate-600 hover:bg-slate-50 hover:text-[#102A56]"}`}
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
-
       {/* Tutor management */}
 
       {/* Tutor management */}
 
       {section === "tutors" && (
         <section id="tutors" className="scroll-mt-24">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle>Tutor management</CardTitle>
+          <Card className="overflow-hidden rounded-2xl border-[#E4EAF2] shadow-[0_8px_30px_rgba(16,42,86,0.045)]">
+            <CardHeader className="border-b border-slate-100 bg-[#FBFCFE] px-5 py-5 sm:px-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-[17px]">Tutor directory</CardTitle>
+                  <p className="mt-1 text-sm text-slate-500">Find tutor accounts, monitor onboarding and manage account access.</p>
+                </div>
 
                 <Badge>{tutorTotal} tutors</Badge>
               </div>
             </CardHeader>
 
-            <CardContent>
+            <CardContent className="px-5 py-5 sm:px-7 sm:py-6">
               {/* Tutor completion panes */}
 
-              <div className="mb-5 grid gap-2 sm:grid-cols-3">
+              <div className="mb-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+                <button
+                  type="button"
+                  onClick={() => { setTutorPage(1); setTutorPane("all"); }}
+                  className={`rounded-xl border p-3 text-left transition-colors ${
+                    tutorPane === "all" ? "border-[#1769D2] bg-[#EDF4FF]" : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-[#102A56]">All tutors</p>
+                  <p className="mt-1 text-xs text-slate-500">Every tutor account, regardless of verification status</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { setTutorPage(1); setTutorPane("verified"); }}
+                  className={`rounded-xl border p-3 text-left transition-colors ${
+                    tutorPane === "verified" ? "border-[#1769D2] bg-[#EDF4FF]" : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-[#102A56]">Verified tutors</p>
+                  <p className="mt-1 text-xs text-slate-500">Approved tutors you can manage at any time</p>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1344,11 +1360,15 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-[#102A56]">
-                    {tutorPane === "incomplete_profiles"
-                      ? "Profiles requiring completion"
-                      : tutorPane === "incomplete_verification"
-                        ? "Verification requirements outstanding"
-                        : "Tutors ready for administrator review"}
+                    {tutorPane === "all"
+                      ? "All tutor accounts"
+                      : tutorPane === "verified"
+                        ? "Verified tutors"
+                        : tutorPane === "incomplete_profiles"
+                          ? "Profiles requiring completion"
+                          : tutorPane === "incomplete_verification"
+                            ? "Verification requirements outstanding"
+                            : "Tutors ready for administrator review"}
                   </p>
 
                   <p className="mt-1 text-xs text-slate-500">
@@ -1442,7 +1462,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
                             </p>
 
                             <p className="mt-1 font-medium text-slate-700">
-                              {formatRate(profile?.monthly_fee ?? null)}
+                              {formatMonthlyFee(profile?.monthly_fee ?? null)}
                             </p>
                           </div>
 
@@ -1644,11 +1664,15 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-200 px-4 py-10 text-center">
                   <p className="font-medium text-slate-700">
-                    {tutorPane === "incomplete_profiles"
-                      ? "No incomplete tutor profiles"
-                      : tutorPane === "incomplete_verification"
-                        ? "No outstanding verification requirements"
-                        : "No tutors awaiting verification review"}
+                    {tutorPane === "all"
+                      ? "No tutor accounts found"
+                      : tutorPane === "verified"
+                        ? "No verified tutors found"
+                        : tutorPane === "incomplete_profiles"
+                          ? "No incomplete tutor profiles"
+                          : tutorPane === "incomplete_verification"
+                            ? "No outstanding verification requirements"
+                            : "No tutors awaiting verification review"}
                   </p>
 
                   <p className="mt-1 text-sm text-slate-500">
@@ -1665,19 +1689,22 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       {/* Verification queue */}
 
       {section === "verification" && (
-        <section id="verification" className="mt-6 scroll-mt-24">
-          <Card>
-            <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle>Pending tutor verification</CardTitle>
+        <section id="verification" className="scroll-mt-24">
+          <Card className="overflow-hidden rounded-2xl border-[#E4EAF2] shadow-[0_8px_30px_rgba(16,42,86,0.045)]">
+            <CardHeader className="border-b border-slate-100 bg-[#FBFCFE] px-5 py-5 sm:px-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-[17px]">Pending tutor verification</CardTitle>
+                  <p className="mt-1 text-sm text-slate-500">Work through submitted applications and record a clear review decision.</p>
+                </div>
 
                 <Badge>{checks.length} pending</Badge>
               </div>
             </CardHeader>
 
-            <CardContent>
+            <CardContent className="px-5 py-5 sm:px-7 sm:py-6">
               {loading ? (
-                <p className="py-5 text-sm text-slate-500">
+                <p className="py-8 text-sm text-slate-500">
                   Loading verification records...
                 </p>
               ) : checks.length ? (
@@ -2018,7 +2045,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       {/* Payouts */}
 
       {section === "payments" && (
-        <section id="payouts" className="mt-6 scroll-mt-24 space-y-4">
+        <section id="payouts" className="scroll-mt-24 space-y-4">
           <Card>
             <CardHeader>
               <CardTitle>Business payout configuration</CardTitle>

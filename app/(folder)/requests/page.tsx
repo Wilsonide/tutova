@@ -167,17 +167,12 @@ type CheckoutPreview = {
  * 3. Newest requests first within each status group.
  */
 function sortRequests(items: RequestRow[]) {
-  return [...items].sort((a, b) => {
-    if (a.status === "ACCEPTED" && b.status !== "ACCEPTED") {
-      return -1;
-    }
-
-    if (a.status !== "ACCEPTED" && b.status === "ACCEPTED") {
-      return 1;
-    }
-
-    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-  });
+  // A newly submitted learner request must remain visible at the top.
+  // Workflow status is displayed as a badge and must not push newer requests down.
+  return [...items].sort(
+    (a, b) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+  );
 }
 
 /**
@@ -987,6 +982,14 @@ export default function RequestsPage() {
       toast.success("Your tutoring request has been submitted.");
 
       await load();
+      // Bring the refreshed request history into view so the new request is not
+      // left below the long submission form.
+      window.requestAnimationFrame(() => {
+        document.getElementById("your-requests")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Request failed");
     } finally {
@@ -1449,7 +1452,7 @@ export default function RequestsPage() {
                   </p>
                 </div>
                 <p className="text-xs text-slate-400">
-                  Newest requests are shown first within each status.
+                  Newest learner requests appear first, with tutor responses and bookings shown in the same workflow.
                 </p>
               </div>
 
@@ -2765,7 +2768,7 @@ export default function RequestsPage() {
 
       {/* Learner request history */}
       <Card>
-        <CardHeader>
+        <CardHeader id="your-requests" className="scroll-mt-24">
           <CardTitle>Your requests</CardTitle>
           <p className="text-sm text-slate-500">
             Follow tutor responses, choose a tutor and track every booking

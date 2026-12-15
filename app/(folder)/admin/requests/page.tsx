@@ -191,13 +191,12 @@ export default function AdminRequestsPage() {
         api<Booking[]>("/session-bookings/admin?limit=300&offset=0"),
         api<Payment[]>("/payments/admin"),
       ]);
-      const bookingRequestIds = new Set(bookingRows.map((booking) => booking.tutoring_request_id));
-      const orderedRequests = [...requestRows].sort((a, b) => {
-        const aPriority = a.status === "ACCEPTED" || bookingRequestIds.has(a.id) ? 1 : 0;
-        const bPriority = b.status === "ACCEPTED" || bookingRequestIds.has(b.id) ? 1 : 0;
-        if (aPriority !== bPriority) return bPriority - aPriority;
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      });
+      // Keep newly submitted learner requests at the top; booking and response
+      // states remain visible on each request rather than changing its position.
+      const orderedRequests = [...requestRows].sort(
+        (a, b) =>
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
       setRequests(orderedRequests);
       setBookings(bookingRows);
       setPayments(paymentRows);
