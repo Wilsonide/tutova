@@ -585,15 +585,15 @@ export default function TutorDetailsPage() {
                       className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1769D2] px-5 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#102A56]"
                     >
                       {user
-                        ? "Request tutoring"
+                        ? "Start tutoring request"
                         : "Sign in to request tutoring"}
                       <ArrowRight size={17} />
                     </Link>
 
                     <p className="mt-3 text-center text-xs leading-5 text-slate-400">
                       {user
-                        ? "Continue to complete your tutoring request."
-                        : "Sign in or create an account to continue with this tutor."}
+                        ? "We'll guide you through the learning area, lesson format and request details."
+                        : "Sign in or create an account, then continue with this tutor."}
                     </p>
                   </>
                 ) : (

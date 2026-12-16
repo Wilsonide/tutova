@@ -22,7 +22,7 @@ import { useAuth } from "@/components/providers";
 
 import { toast } from "sonner";
 
-import { AlertTriangle, X } from "lucide-react";
+import { AlertTriangle, Mail, X } from "lucide-react";
 
 type VerificationStatus =
   | "NOT_SUBMITTED"
@@ -465,6 +465,10 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
   const [busyPayout, setBusyPayout] = useState<string | null>(null);
 
   const [busyTutor, setBusyTutor] = useState<string | null>(null);
+  const [remindingTutor, setRemindingTutor] = useState<string | null>(null);
+  const [bulkReminderType, setBulkReminderType] = useState<
+    "incomplete_profiles" | "incomplete_verification" | null
+  >(null);
 
   const [busyRefund, setBusyRefund] = useState<string | null>(null);
 
@@ -747,6 +751,59 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       );
     } finally {
       setOpeningDocument(null);
+    }
+  }
+
+  async function sendOnboardingReminder(tutor: AdminTutor) {
+    setRemindingTutor(tutor.user_id);
+    try {
+      const result = await api<{ message?: string }>(
+        `/admin/tutors/${encodeURIComponent(tutor.user_id)}/send-onboarding-reminder`,
+        { method: "POST" },
+      );
+      toast.success(result.message || "Onboarding reminder queued for delivery.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not send onboarding reminder.");
+    } finally {
+      setRemindingTutor(null);
+    }
+  }
+
+  async function sendAllTutorReminders(
+    reminderType: "incomplete_profiles" | "incomplete_verification",
+  ) {
+    if (bulkReminderType) return;
+
+    const confirmationMessage =
+      reminderType === "incomplete_profiles"
+        ? "Send an onboarding reminder email to every tutor with an incomplete profile?"
+        : "Send a verification reminder email to every tutor with incomplete verification?";
+
+    if (!window.confirm(confirmationMessage)) return;
+
+    setBulkReminderType(reminderType);
+    try {
+      const result = await api<{ queued: number; message: string }>(
+        "/admin/tutors/send-bulk-reminders",
+        {
+          method: "POST",
+          body: JSON.stringify({ reminder_type: reminderType }),
+        },
+      );
+
+      if (result.queued > 0) {
+        toast.success(result.message || `Reminder emails queued for ${result.queued} tutor(s).`);
+      } else {
+        toast.info(result.message || "There are no eligible tutors to remind.");
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not queue the bulk reminder emails.",
+      );
+    } finally {
+      setBulkReminderType(null);
     }
   }
 
@@ -1376,6 +1433,32 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
                   </p>
                 </div>
 
+                {tutorPane === "incomplete_profiles" && (
+                  <Button
+                    size="sm"
+                    disabled={loading || refreshing || bulkReminderType !== null}
+                    onClick={() => void sendAllTutorReminders("incomplete_profiles")}
+                  >
+                    <Mail className="mr-2 h-4 w-4" />
+                    {bulkReminderType === "incomplete_profiles"
+                      ? "Queuing reminders..."
+                      : "Send All Reminder Emails"}
+                  </Button>
+                )}
+
+                {tutorPane === "incomplete_verification" && (
+                  <Button
+                    size="sm"
+                    disabled={loading || refreshing || bulkReminderType !== null}
+                    onClick={() => void sendAllTutorReminders("incomplete_verification")}
+                  >
+                    <Mail className="mr-2 h-4 w-4" />
+                    {bulkReminderType === "incomplete_verification"
+                      ? "Queuing reminders..."
+                      : "Send All Reminder Emails"}
+                  </Button>
+                )}
+
                 {tutorPane === "pending_verification" && (
                   <Button asChild size="sm" variant="outline">
                     <Link href="/admin/verification">
@@ -1590,6 +1673,17 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
                         {/* Existing tutor actions */}
 
                         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+                          {!tutor.profile_completed && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={remindingTutor === tutor.user_id}
+                              onClick={() => void sendOnboardingReminder(tutor)}
+                            >
+                              <Mail className="mr-2 h-4 w-4" />
+                              {remindingTutor === tutor.user_id ? "Sending..." : "Send completion reminder"}
+                            </Button>
+                          )}
                           {tutor.status !== "ACTIVE" && (
                             <Button
                               size="sm"

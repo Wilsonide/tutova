@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
 import { AppShell } from "@/components/app-shell";
 import { api, money } from "@/lib/api";
-import type { TutoringRequest, Subject, Location } from "@/lib/types";
+import type { TutoringRequest, Subject, Location, TutorProfile } from "@/lib/types";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
@@ -475,6 +475,8 @@ export default function RequestsPage() {
   const router = useRouter();
 
   const [rows, setRows] = useState<RequestRow[]>([]);
+  const [currentTutorProfileId, setCurrentTutorProfileId] = useState<string | null>(null);
+  const [currentTutorProfileLoading, setCurrentTutorProfileLoading] = useState(false);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [bookings, setBookings] = useState<LessonBooking[]>([]);
 
@@ -523,6 +525,9 @@ export default function RequestsPage() {
   const [matchingLoading, setMatchingLoading] = useState(false);
 
   // Learner booking request form.
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
+  const [directRequestStep, setDirectRequestStep] = useState(1);
+  const directRequestAutoOpened = useRef(false);
   const [bookingRequest, setBookingRequest] = useState("");
   const [startAt, setStartAt] = useState("");
   const [startTimeHour, setStartTimeHour] = useState("");
@@ -549,6 +554,32 @@ export default function RequestsPage() {
   const [meetingLinkBooking, setMeetingLinkBooking] = useState<LessonBooking | null>(null);
   const [meetingLinkValue, setMeetingLinkValue] = useState("");
   const [meetingLinkAction, setMeetingLinkAction] = useState<"accept" | "update">("accept");
+
+  // Engagement is stored against TutorProfile.id, not the auth User.id.
+  // Resolve the current tutor profile so the UI can reliably identify its owner.
+  useEffect(() => {
+    if (user?.role !== "TUTOR") {
+      setCurrentTutorProfileId(null);
+      setCurrentTutorProfileLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setCurrentTutorProfileLoading(true);
+    api<TutorProfile>("/tutors/profile", { method: "GET" })
+      .then((profile) => {
+        if (!cancelled) setCurrentTutorProfileId(profile.id);
+      })
+      .catch((error) => {
+        console.error("Could not resolve the current tutor profile:", error);
+        if (!cancelled) setCurrentTutorProfileId(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCurrentTutorProfileLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [user?.id, user?.role]);
 
   // Read tutor selection from the URL.
   useEffect(() => {
@@ -610,6 +641,33 @@ export default function RequestsPage() {
       cancelled = true;
     };
   }, [selectedTutorId]);
+
+  // A direct request begins on the tutor's public profile. Once the profile
+  // link returns here (including after login), open the guided request dialog
+  // automatically so the learner does not have to select the tutor twice.
+  useEffect(() => {
+    const eligibleRequester =
+      user?.role === "PARENT" || user?.role === "ADULT_LEARNER";
+
+    if (
+      selectedTutorId &&
+      selectedTutor &&
+      !selectedTutorLoading &&
+      profileStatus === "ready" &&
+      eligibleRequester &&
+      !directRequestAutoOpened.current
+    ) {
+      directRequestAutoOpened.current = true;
+      setDirectRequestStep(1);
+      setRequestModalOpen(true);
+    }
+  }, [
+    selectedTutorId,
+    selectedTutor,
+    selectedTutorLoading,
+    profileStatus,
+    user?.role,
+  ]);
 
   async function load() {
     setLoading(true);
@@ -972,6 +1030,7 @@ export default function RequestsPage() {
 
       setSubmittedTutorName(selectedTutorName);
       resetRequestForm();
+      setRequestModalOpen(false);
 
       if (selectedTutorUserId) {
         clearSelectedTutor();
@@ -1464,10 +1523,19 @@ export default function RequestsPage() {
                 );
                 const isDirectRequest = request.is_general_request === false;
                 const hasResponded = Boolean(request.my_response);
+                const isEngagedByMe =
+                  request.is_engaged_by_me === true ||
+                  request.my_response === "ACCEPTED" ||
+                  Boolean(currentTutorProfileId && request.engaged_tutor_id === currentTutorProfileId);
+                const isEngagedByAnotherTutor =
+                  Boolean(request.engaged_tutor_id) &&
+                  !isEngagedByMe &&
+                  !currentTutorProfileLoading &&
+                  currentTutorProfileId !== null;
                 const canRespond =
                   request.status === "OPEN" &&
                   !hasResponded &&
-                  (!request.engaged_tutor_id || request.is_engaged_by_me);
+                  (!request.engaged_tutor_id || isEngagedByMe);
                 const hasPendingTutorBooking = requestBookings.some(
                   (booking) => booking.status === "PENDING_TUTOR_CONFIRMATION",
                 );
@@ -1515,7 +1583,7 @@ export default function RequestsPage() {
                           <Badge>{request.status.replaceAll("_", " ")}</Badge>
                           {request.status === "OPEN" && request.engaged_tutor_id && (
                             <Badge className="border-amber-200 bg-amber-50 text-amber-800">
-                              {request.is_engaged_by_me ? "You are engaged" : "Engaged by another tutor"}
+                              {isEngagedByMe ? "Your discussion" : "In discussion"}
                             </Badge>
                           )}
                           <Badge className="border-slate-200 bg-white text-slate-600">
@@ -1589,7 +1657,7 @@ export default function RequestsPage() {
 
                           {request.status === "OPEN" &&
                             request.engaged_tutor_id &&
-                            !request.is_engaged_by_me && (
+                            isEngagedByAnotherTutor && (
                               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">
                                 This request is currently engaged with another tutor. You can follow its progress, but responses are temporarily locked. If the parties do not agree on the terms, the request will reopen and matched tutors will be notified.
                               </div>
@@ -1597,7 +1665,7 @@ export default function RequestsPage() {
 
                           {request.status === "OPEN" &&
                             request.engaged_tutor_id &&
-                            request.is_engaged_by_me && (
+                            isEngagedByMe && (
                               <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm leading-6 text-emerald-900 sm:flex-row sm:items-center sm:justify-between">
                                 <p>You are the tutor currently engaged with this request. Continue discussing the tutoring terms with the learner.</p>
                                 <Button
@@ -1626,21 +1694,21 @@ export default function RequestsPage() {
                           )}
 
                           {request.status === "ACCEPTED" && (
-                            <div className={`rounded-xl p-3 ${request.is_engaged_by_me ? "border border-emerald-200 bg-emerald-50" : "border border-amber-200 bg-amber-50"}`}>
+                            <div className={`rounded-xl p-3 ${isEngagedByMe ? "border border-blue-200 bg-blue-50" : "border border-slate-200 bg-slate-50"}`}>
                               <div className="flex items-start gap-2">
-                                <CheckCircle2 className={`mt-0.5 h-5 w-5 shrink-0 ${request.is_engaged_by_me ? "text-emerald-700" : "text-amber-700"}`} />
+                                <CheckCircle2 className={`mt-0.5 h-5 w-5 shrink-0 ${isEngagedByMe ? "text-blue-700" : "text-slate-500"}`} />
                                 <div>
-                                  <p className={`text-sm font-semibold ${request.is_engaged_by_me ? "text-emerald-950" : "text-amber-950"}`}>
-                                    {request.is_engaged_by_me
+                                  <p className={`text-sm font-semibold ${isEngagedByMe ? "text-blue-950" : "text-slate-800"}`}>
+                                    {isEngagedByMe
                                       ? isDirectRequest
                                         ? "You accepted this direct request"
                                         : "You are the engaged tutor"
-                                      : "This request is engaged with another tutor"}
+                                      : "In discussion with another tutor"}
                                   </p>
-                                  <p className={`mt-1 text-xs leading-5 ${request.is_engaged_by_me ? "text-emerald-800" : "text-amber-800"}`}>
-                                    {request.is_engaged_by_me
+                                  <p className={`mt-1 text-xs leading-5 ${isEngagedByMe ? "text-blue-800" : "text-slate-600"}`}>
+                                    {isEngagedByMe
                                       ? "Continue the booking and agreement process with the learner. If the parties do not agree, the request will reopen and matched tutors will be notified."
-                                      : "The learner and another matched tutor are discussing the terms. You can follow the request progress, but it is unavailable for new responses unless the request reopens."}
+                                      : "Another tutor is currently discussing the terms with the learner. You can follow the progress while the request is temporarily unavailable for new responses."}
                                   </p>
                                 </div>
                               </div>
@@ -2049,6 +2117,14 @@ export default function RequestsPage() {
 
                   <Button
                     type="button"
+                    onClick={() => { setDirectRequestStep(1); setRequestModalOpen(true); }}
+                    disabled={profileStatus !== "ready"}
+                  >
+                    Request this tutor <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+
+                  <Button
+                    type="button"
                     variant="ghost"
                     onClick={clearSelectedTutor}
                     className="text-slate-500 hover:text-red-600"
@@ -2183,585 +2259,6 @@ export default function RequestsPage() {
                 Dismiss
               </button>
             </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* New tutoring request form */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle>
-            {selectedTutor
-              ? "Request tutoring from this tutor"
-              : "Submit a tutoring request"}
-          </CardTitle>
-
-          <p className="text-sm text-slate-500">
-            {isParent
-              ? "Tell us what your child needs help learning and the type of tutoring support you are looking for."
-              : "Tell us what you want to learn and the type of tutoring support you are looking for."}
-          </p>
-        </CardHeader>
-
-        <CardContent>
-          <form onSubmit={create} className="grid gap-4 md:grid-cols-2">
-            <Field
-              label="Subject / learning area"
-              help="Type to search, then select a learning area from the suggestions."
-            >
-              <div className="relative">
-                <Input
-                  list="tutoring-subject-suggestions"
-                  required
-                  autoComplete="off"
-                  value={subjectQuery}
-                  placeholder="Search subjects or learning areas..."
-                  disabled={
-                    availableSubjects.length === 0 || profileStatus !== "ready"
-                  }
-                  onChange={(event) => {
-                    const value = event.target.value;
-
-                    setSubjectQuery(value);
-
-                    const matchedSubject = availableSubjects.find(
-                      (subject) =>
-                        subject.name.trim().toLowerCase() ===
-                        value.trim().toLowerCase(),
-                    );
-
-                    setSubjectId(matchedSubject?.id ?? "");
-                  }}
-                />
-
-                <datalist id="tutoring-subject-suggestions">
-                  {filteredSubjects.map((subject) => (
-                    <option key={subject.id} value={subject.name} />
-                  ))}
-                </datalist>
-              </div>
-
-              {selectedSubject && (
-                <p className="mt-1.5 text-xs text-emerald-700">
-                  Selected: {selectedSubject.name}
-                </p>
-              )}
-
-              {subjectQuery && !subjectId && (
-                <p className="mt-1.5 text-xs text-amber-700">
-                  Please choose a valid learning area from the suggestions.
-                </p>
-              )}
-
-              {availableSubjects.length === 0 && (
-                <p className="mt-1 text-xs text-amber-700">
-                  {selectedTutor
-                    ? "This tutor has not listed any learning areas. You cannot send a direct request until their profile is updated."
-                    : "No learning areas are currently available."}
-                </p>
-              )}
-            </Field>
-
-            <Field label="Tutoring mode">
-              <select
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                value={mode}
-                onChange={(event) => {
-                  const nextMode = event.target.value;
-                  setMode(nextMode);
-                  setLocationId("");
-
-                  if (nextMode !== "IN_PERSON" && nextMode !== "HYBRID") {
-                    setStateId("");
-                    setLgaId("");
-                    setCommunityId("");
-                    setLgas([]);
-                    setCommunities([]);
-                  }
-                }}
-                disabled={
-                  profileStatus !== "ready" || availableModes.length === 0
-                }
-              >
-                {availableModes.map((availableMode) => (
-                  <option key={availableMode} value={availableMode}>
-                    {availableMode === "ONLINE"
-                      ? "Online"
-                      : availableMode === "IN_PERSON"
-                        ? "In person"
-                        : availableMode === "HYBRID"
-                          ? "Hybrid"
-                          : availableMode.replaceAll("_", " ")}
-                  </option>
-                ))}
-              </select>
-              {selectedTutor && (
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Showing the tutoring modes offered by{" "}
-                  {getTutorName(selectedTutor)}.
-                </p>
-              )}
-            </Field>
-
-            {needsPhysicalLocation && selectedTutor && (
-              <Field
-                label="Tutor's available location"
-                help="Choose one of the locations registered by this tutor."
-              >
-                <select
-                  required
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                  value={locationId}
-                  onChange={(event) => setLocationId(event.target.value)}
-                >
-                  <option value="">Select tutor location</option>
-                  {selectedTutor.locations.map((location) => (
-                    <option key={location.id} value={location.id}>
-                      {location.name}
-                    </option>
-                  ))}
-                </select>
-                {selectedTutor.locations.length === 0 && (
-                  <p className="mt-1.5 text-xs text-amber-700">
-                    This tutor has not added a service location. You can choose
-                    Online if the tutor offers it, or contact the tutor after
-                    updating their profile.
-                  </p>
-                )}
-              </Field>
-            )}
-
-            {needsPhysicalLocation && !selectedTutor && (
-              <>
-                <Field label="State">
-                  <select
-                    required
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={stateId}
-                    onChange={(event) => setStateId(event.target.value)}
-                    disabled={statesLoading}
-                  >
-                    <option value="">
-                      {statesLoading ? "Loading states…" : "Select state"}
-                    </option>
-
-                    {states.map((state) => (
-                      <option key={state.id} value={state.id}>
-                        {state.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-
-                <Field label="Local Government Area (LGA)">
-                  <select
-                    required
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={lgaId}
-                    onChange={(event) => setLgaId(event.target.value)}
-                    disabled={!stateId || lgasLoading}
-                  >
-                    <option value="">
-                      {!stateId
-                        ? "Select a state first"
-                        : lgasLoading
-                          ? "Loading LGAs…"
-                          : "Select LGA"}
-                    </option>
-
-                    {lgas.map((lga) => (
-                      <option key={lga.id} value={lga.id}>
-                        {lga.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  {stateId && !lgasLoading && lgas.length === 0 && (
-                    <p className="mt-1 text-xs text-amber-700">
-                      No LGAs were found for this state.
-                    </p>
-                  )}
-                </Field>
-
-                <Field label="Community (optional)">
-                  <select
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={communityId}
-                    onChange={(event) => setCommunityId(event.target.value)}
-                    disabled={!lgaId || communitiesLoading}
-                  >
-                    <option value="">
-                      {!lgaId
-                        ? "Select an LGA first"
-                        : communitiesLoading
-                          ? "Loading communities…"
-                          : "Entire LGA / no specific community"}
-                    </option>
-
-                    {communities.map((community) => (
-                      <option key={community.id} value={community.id}>
-                        {community.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  {lgaId && !communitiesLoading && communities.length === 0 && (
-                    <p className="mt-1 text-xs text-slate-500">
-                      No communities have been listed for this LGA yet. You can
-                      continue with the LGA.
-                    </p>
-                  )}
-                </Field>
-
-                <div className="flex items-start gap-2 rounded-xl bg-blue-50 p-3 text-xs leading-5 text-blue-800 md:col-span-2">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>
-                    Select a state and LGA. You can optionally choose a
-                    community to make your in-person tutoring location more
-                    specific.
-                  </p>
-                </div>
-              </>
-            )}
-
-            <div className="md:col-span-2">
-              <Field
-                label={
-                  isParent
-                    ? "What does your child want to learn?"
-                    : "What do you want to learn?"
-                }
-                help="At least 10 characters"
-              >
-                <Textarea
-                  required
-                  minLength={10}
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                  rows={4}
-                  placeholder={
-                    isParent
-                      ? "Describe your child's learning goals, current level and the support required."
-                      : "Describe your learning goals, current level and the support you need."
-                  }
-                />
-              </Field>
-            </div>
-
-            <Field label="Preferred schedule (optional)">
-              <Input
-                value={schedule}
-                onChange={(event) => setSchedule(event.target.value)}
-                placeholder="e.g. Weekday evenings"
-              />
-            </Field>
-
-            <div className="flex items-end">
-              <Button
-                type="submit"
-                disabled={
-                  busy ||
-                  profileStatus !== "ready" ||
-                  selectedTutorLoading ||
-                  (!!selectedTutorId && !selectedTutor) ||
-                  !subjectId ||
-                  (selectedTutor && availableSubjects.length === 0) ||
-                  (selectedTutor && availableModes.length === 0) ||
-                  description.trim().length < 10 ||
-                  (needsPhysicalLocation &&
-                    (!locationId ||
-                      (!selectedTutor && (!stateId || !lgaId || lgasLoading))))
-                }
-              >
-                {busy
-                  ? "Submitting…"
-                  : selectedTutor
-                    ? "Send request to tutor"
-                    : "Submit request"}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      {checkoutPreview && (
-        <Card className="mb-6 overflow-hidden border-[#B9E5DF] shadow-[0_16px_45px_rgba(16,42,86,0.08)]">
-          <CardHeader className="bg-[#F0FBF8]">
-            <div className="flex items-start gap-3">
-              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-[#009B8D] shadow-sm">
-                <Wallet className="h-5 w-5" />
-              </div>
-              <div>
-                <CardTitle className="text-[#102A56]">
-                  Review your payment
-                </CardTitle>
-                <p className="mt-1 text-sm leading-6 text-slate-600">
-                  Review the contract amount and Tutova platform charge before
-                  opening Paystack.
-                </p>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 p-5">
-            {selectedBookingRequest && (
-              <div className="grid gap-3 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-2">
-                <div>
-                  <p className="text-xs text-slate-500">Tutor</p>
-                  <p className="mt-1 font-semibold text-slate-800">
-                    {(() => {
-                      const tutorId =
-                        selectedBookingRequest.assigned_tutor_id ||
-                        selectedBookingRequest.selected_tutor_id ||
-                        "";
-                      const tutor = tutorProfiles[tutorId];
-                      return (
-                        tutor?.full_name ||
-                        (tutor
-                          ? `${tutor.first_name} ${tutor.last_name}`
-                          : "Your selected tutor")
-                      );
-                    })()}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500">Proposed lesson</p>
-                  <p className="mt-1 font-semibold text-slate-800">
-                    {startAt && startTime
-                      ? new Date(`${startAt}T${startTime}:00+01:00`).toLocaleString("en-NG", {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                          timeZone: "Africa/Lagos",
-                        })
-                      : "Select a start date and time"}{" "}
-                    · {duration} minutes
-                  </p>
-                </div>
-              </div>
-            )}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-4 text-sm">
-                <span className="text-slate-600">
-                  Tutoring contract ({contractMonths}{" "}
-                  {Number(contractMonths) === 1 ? "month" : "months"})
-                </span>
-                <span className="font-semibold text-slate-900">
-                  {money(
-                    checkoutPreview.tutoring_amount_minor,
-                    checkoutPreview.currency,
-                  )}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-4 text-sm">
-                <span className="text-slate-600">Tutova platform charge (5%)</span>
-                <span className="font-semibold text-slate-900">
-                  {money(
-                    checkoutPreview.learner_fee_minor,
-                    checkoutPreview.currency,
-                  )}
-                </span>
-              </div>
-              <div className="border-t border-dashed border-slate-200 pt-3">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="font-semibold text-[#102A56]">
-                    Total amount to pay
-                  </span>
-                  <span className="text-xl font-bold tracking-tight text-[#102A56]">
-                    {money(
-                      checkoutPreview.amount_minor,
-                      checkoutPreview.currency,
-                    )}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 text-xs leading-5 text-blue-900">
-              <p className="font-semibold">What happens next?</p>
-              <p className="mt-1">
-                You’ll be taken to Paystack to complete this payment securely.
-                Payment is not due at this stage. First, the tutor reviews the
-                proposed schedule and both parties accept the agreement. Only then
-                can you proceed to Paystack. A booking is marked paid only after
-                Paystack confirms the transaction.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                onClick={continueToPayment}
-                className="min-h-11 px-5"
-              >
-                Continue to secure payment{" "}
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-              <span className="text-xs text-slate-500">
-                Reference: {checkoutPreview.provider_reference}
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Booking request form */}
-      {bookingRequest && selectedBookingRequest && !checkoutPreview && (
-        <Card className="mb-6 border-blue-200">
-          <CardHeader>
-            <CardTitle>Request a lesson session</CardTitle>
-            <p className="text-sm text-slate-500">
-              Choose your contract start date, 30- or 60-day contract duration and preferred lesson days. These are suggestions only: your tutor may propose a different first lesson date/time and any recurring days/time. Payment comes only after both parties accept.
-            </p>
-          </CardHeader>
-
-          <CardContent>
-            <div className="mb-4 rounded-xl bg-blue-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
-                Accepted tutoring request
-              </p>
-              <p className="mt-1 font-semibold text-blue-950">
-                {selectedBookingRequest.subject_name || "Tutoring request"}
-              </p>
-              <p className="mt-1 text-sm text-blue-800">
-                {selectedBookingRequest.tutoring_mode.replaceAll("_", " ")}
-              </p>
-            </div>
-
-            <form
-              onSubmit={createBooking}
-              className="grid gap-4 sm:grid-cols-2"
-            >
-              <Field label="Contract start date">
-                <Input
-                  type="date"
-                  required
-                  value={startAt}
-                  min={new Date(Date.now() + 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
-                  onChange={(event) => setStartAt(event.target.value)}
-                />
-                {startAt && <p className="mt-1 text-xs text-slate-500">Calculated end date: {new Date(new Date(`${startAt}T00:00:00+01:00`).getTime() + Number(contractMonths) * 30 * 86400000).toLocaleDateString("en-NG", {day:"numeric",month:"long",year:"numeric",timeZone:"Africa/Lagos"})}</p>}
-              </Field>
-
-              <Field label="Contract start time">
-                <div className="grid grid-cols-[1fr_1fr_1fr] gap-2">
-                  <select
-                    aria-label="Start time hour"
-                    required
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={startTimeHour}
-                    onChange={(event) => setStartTimeHour(event.target.value)}
-                  >
-                    <option value="">Hour</option>
-                    {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((hour) => (
-                      <option key={hour} value={hour}>{hour}</option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Start time minute"
-                    required
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={startTimeMinute}
-                    onChange={(event) => setStartTimeMinute(event.target.value)}
-                  >
-                    <option value="">Minute</option>
-                    {Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0")).map((minute) => (
-                      <option key={minute} value={minute}>{minute}</option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Start time AM or PM"
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={startTimePeriod}
-                    onChange={(event) => setStartTimePeriod(event.target.value as "AM" | "PM")}
-                  >
-                    <option value="AM">AM</option>
-                    <option value="PM">PM</option>
-                  </select>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  Choose the hour, minutes and AM/PM (Nigeria time).
-                </p>
-              </Field>
-
-              {monthlyArrangementId ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-                  This lesson will be added to your existing tutoring contract.
-                  You will not be charged for the contract again.
-                </div>
-              ) : (
-                <Field label="Tutoring contract duration">
-                  <select
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                    value={contractMonths}
-                    onChange={(event) => setContractMonths(event.target.value)}
-                  >
-                    <option value="1">1 month</option>
-                    <option value="2">2 months</option>
-                  </select>
-                  <p className="mt-1 text-xs text-slate-500">1 month = 30 days; 2 months = 60 days. Payment is requested only after both parties accept the schedule.</p>
-                </Field>
-              )}
-
-              <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
-                <p className="text-sm font-semibold text-[#102A56]">Preferred lesson days (suggestions for your tutor)</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["MON","TUE","WED","THU","FRI"])}>Weekdays</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["SAT","SUN"])}>Weekends</Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setPreferredLessonDays([])}>Clear</Button>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-3">
-                  {["MON","TUE","WED","THU","FRI","SAT","SUN"].map((day) => <label key={day} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={preferredLessonDays.includes(day)} onChange={(event) => setPreferredLessonDays((current) => event.target.checked ? [...current, day] : current.filter((item) => item !== day))}/>{day}</label>)}
-                </div>
-                <p className="mt-2 text-xs text-slate-500">Choose one or more days. Your contract starts on the selected date; the first lesson will fall on the next selected day on or after that date.</p>
-              </div>
-
-              <Field label="Lesson duration">
-                <select
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
-                  value={duration}
-                  onChange={(event) => setDuration(event.target.value)}
-                >
-                  <option value="30">30 minutes</option>
-                  <option value="60">1 hour</option>
-                  <option value="90">90 minutes</option>
-                  <option value="120">2 hours</option>
-                  <option value="180">3 hours</option>
-                  <option value="240">4 hours</option>
-                </select>
-              </Field>
-
-              <div className="sm:col-span-2">
-                <Field label="Lesson notes (optional)">
-                  <Textarea
-                    rows={3}
-                    value={lessonNotes}
-                    onChange={(event) => setLessonNotes(event.target.value)}
-                    placeholder="Add any useful information about the lesson you are requesting."
-                  />
-                </Field>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
-                <Button type="submit" disabled={busy}>
-                  {busy ? "Sending request…" : "Send booking request"}
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setBookingRequest("");
-                    setStartAt("");
-                    setStartTimeHour("");
-      setStartTimeMinute("");
-      setStartTimePeriod("AM");
-                    setPreferredLessonDays(["MON", "WED", "FRI"]);
-                    setDuration("60");
-                    setContractMonths("1");
-                    setLessonNotes("");
-                  }}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
           </CardContent>
         </Card>
       )}
@@ -3345,6 +2842,667 @@ export default function RequestsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Request creation is kept in a focused modal to keep the request workspace uncluttered. */}
+      <Card className="mb-6 overflow-hidden border-slate-200 shadow-sm">
+        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#009B8D]">Get started</p>
+            <h2 className="mt-1 text-lg font-bold text-[#102A56]">{selectedTutor ? "Request tutoring from this tutor" : "Find the right tutor"}</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-600">{isParent ? "Tell us what your child needs help learning and we’ll help connect you with suitable tutors." : "Tell us what you want to learn and we’ll help connect you with suitable tutors."}</p>
+          </div>
+          <Button type="button" onClick={() => { setDirectRequestStep(1); setRequestModalOpen(true); }} disabled={profileStatus !== "ready"} className="shrink-0">
+            Create tutoring request <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </CardContent>
+      </Card>
+
+      {requestModalOpen && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[2px] sm:p-6" role="dialog" aria-modal="true" aria-labelledby="new-request-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setRequestModalOpen(false); }}>
+          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#009B8D]">Tutoring request</p>
+                <h2 id="new-request-title" className="mt-1 text-xl font-bold text-[#102A56]">{selectedTutor ? "Request tutoring from this tutor" : "Submit a tutoring request"}</h2>
+                <p className="mt-1 text-sm text-slate-500">Share the learning support you need. Required fields are marked in the form.</p>
+                {selectedTutor && (
+                  <div className="mt-4 flex items-center gap-2" aria-label={`Step ${directRequestStep} of 3`}>
+                    {["Learning area", "Lesson format", "Your goals"].map((label, index) => {
+                      const step = index + 1;
+                      const complete = step < directRequestStep;
+                      const active = step === directRequestStep;
+                      return (
+                        <div key={label} className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold transition-colors ${complete ? "bg-[#009B8D] text-white" : active ? "bg-[#102A56] text-white" : "bg-slate-100 text-slate-500"}`}>{complete ? "✓" : step}</span>
+                          <span className={`hidden truncate text-xs font-medium sm:block ${active ? "text-[#102A56]" : complete ? "text-[#009B8D]" : "text-slate-400"}`}>{label}</span>
+                          {step < 3 && <span className={`h-px min-w-2 flex-1 ${complete ? "bg-[#009B8D]" : "bg-slate-200"}`} />}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <button type="button" onClick={() => setRequestModalOpen(false)} disabled={busy} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40" aria-label="Close request form"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="overflow-y-auto px-5 py-5 sm:px-6">
+
+            <form onSubmit={create} className="grid gap-4 md:grid-cols-2">
+            {(!selectedTutor || directRequestStep === 1) && (
+            <div className="md:col-span-2 animate-in fade-in slide-in-from-right-2 duration-200">
+            <Field
+              label="Subject / learning area"
+              help="Type to search, then select a learning area from the suggestions."
+            >
+              <div className="relative">
+                <Input
+                  list="tutoring-subject-suggestions"
+                  required
+                  autoComplete="off"
+                  value={subjectQuery}
+                  placeholder="Search subjects or learning areas..."
+                  disabled={
+                    availableSubjects.length === 0 || profileStatus !== "ready"
+                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
+
+                    setSubjectQuery(value);
+
+                    const matchedSubject = availableSubjects.find(
+                      (subject) =>
+                        subject.name.trim().toLowerCase() ===
+                        value.trim().toLowerCase(),
+                    );
+
+                    setSubjectId(matchedSubject?.id ?? "");
+                  }}
+                />
+
+                <datalist id="tutoring-subject-suggestions">
+                  {filteredSubjects.map((subject) => (
+                    <option key={subject.id} value={subject.name} />
+                  ))}
+                </datalist>
+              </div>
+
+              {selectedSubject && (
+                <p className="mt-1.5 text-xs text-emerald-700">
+                  Selected: {selectedSubject.name}
+                </p>
+              )}
+
+              {subjectQuery && !subjectId && (
+                <p className="mt-1.5 text-xs text-amber-700">
+                  Please choose a valid learning area from the suggestions.
+                </p>
+              )}
+
+              {availableSubjects.length === 0 && (
+                <p className="mt-1 text-xs text-amber-700">
+                  {selectedTutor
+                    ? "This tutor has not listed any learning areas. You cannot send a direct request until their profile is updated."
+                    : "No learning areas are currently available."}
+                </p>
+              )}
+            </Field>
+
+            </div>
+            )}
+
+            {(!selectedTutor || directRequestStep === 2) && (
+            <div className="md:col-span-2 grid gap-4 md:grid-cols-2 animate-in fade-in slide-in-from-right-2 duration-200">
+            <Field label="Tutoring mode">
+              <select
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                value={mode}
+                onChange={(event) => {
+                  const nextMode = event.target.value;
+                  setMode(nextMode);
+                  setLocationId("");
+
+                  if (nextMode !== "IN_PERSON" && nextMode !== "HYBRID") {
+                    setStateId("");
+                    setLgaId("");
+                    setCommunityId("");
+                    setLgas([]);
+                    setCommunities([]);
+                  }
+                }}
+                disabled={
+                  profileStatus !== "ready" || availableModes.length === 0
+                }
+              >
+                {availableModes.map((availableMode) => (
+                  <option key={availableMode} value={availableMode}>
+                    {availableMode === "ONLINE"
+                      ? "Online"
+                      : availableMode === "IN_PERSON"
+                        ? "In person"
+                        : availableMode === "HYBRID"
+                          ? "Hybrid"
+                          : availableMode.replaceAll("_", " ")}
+                  </option>
+                ))}
+              </select>
+              {selectedTutor && (
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Showing the tutoring modes offered by{" "}
+                  {getTutorName(selectedTutor)}.
+                </p>
+              )}
+            </Field>
+
+            {needsPhysicalLocation && selectedTutor && (
+              <Field
+                label="Tutor's available location"
+                help="Choose one of the locations registered by this tutor."
+              >
+                <select
+                  required
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                  value={locationId}
+                  onChange={(event) => setLocationId(event.target.value)}
+                >
+                  <option value="">Select tutor location</option>
+                  {selectedTutor.locations.map((location) => (
+                    <option key={location.id} value={location.id}>
+                      {location.name}
+                    </option>
+                  ))}
+                </select>
+                {selectedTutor.locations.length === 0 && (
+                  <p className="mt-1.5 text-xs text-amber-700">
+                    This tutor has not added a service location. You can choose
+                    Online if the tutor offers it, or contact the tutor after
+                    updating their profile.
+                  </p>
+                )}
+              </Field>
+            )}
+
+            {needsPhysicalLocation && !selectedTutor && (
+              <>
+                <Field label="State">
+                  <select
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={stateId}
+                    onChange={(event) => setStateId(event.target.value)}
+                    disabled={statesLoading}
+                  >
+                    <option value="">
+                      {statesLoading ? "Loading states…" : "Select state"}
+                    </option>
+
+                    {states.map((state) => (
+                      <option key={state.id} value={state.id}>
+                        {state.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+
+                <Field label="Local Government Area (LGA)">
+                  <select
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={lgaId}
+                    onChange={(event) => setLgaId(event.target.value)}
+                    disabled={!stateId || lgasLoading}
+                  >
+                    <option value="">
+                      {!stateId
+                        ? "Select a state first"
+                        : lgasLoading
+                          ? "Loading LGAs…"
+                          : "Select LGA"}
+                    </option>
+
+                    {lgas.map((lga) => (
+                      <option key={lga.id} value={lga.id}>
+                        {lga.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  {stateId && !lgasLoading && lgas.length === 0 && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      No LGAs were found for this state.
+                    </p>
+                  )}
+                </Field>
+
+                <Field label="Community (optional)">
+                  <select
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={communityId}
+                    onChange={(event) => setCommunityId(event.target.value)}
+                    disabled={!lgaId || communitiesLoading}
+                  >
+                    <option value="">
+                      {!lgaId
+                        ? "Select an LGA first"
+                        : communitiesLoading
+                          ? "Loading communities…"
+                          : "Entire LGA / no specific community"}
+                    </option>
+
+                    {communities.map((community) => (
+                      <option key={community.id} value={community.id}>
+                        {community.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  {lgaId && !communitiesLoading && communities.length === 0 && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      No communities have been listed for this LGA yet. You can
+                      continue with the LGA.
+                    </p>
+                  )}
+                </Field>
+
+                <div className="flex items-start gap-2 rounded-xl bg-blue-50 p-3 text-xs leading-5 text-blue-800 md:col-span-2">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p>
+                    Select a state and LGA. You can optionally choose a
+                    community to make your in-person tutoring location more
+                    specific.
+                  </p>
+                </div>
+              </>
+            )}
+
+            </div>
+            )}
+
+            {(!selectedTutor || directRequestStep === 3) && (
+            <div className="md:col-span-2 grid gap-4 md:grid-cols-2 animate-in fade-in slide-in-from-right-2 duration-200">
+            {selectedTutor && (
+              <div className="md:col-span-2 rounded-2xl border border-[#DCE8F5] bg-[#F7FAFE] p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[#009B8D]">Request summary</p>
+                    <p className="mt-1 font-semibold text-[#102A56]">{getTutorName(selectedTutor)}</p>
+                    <p className="mt-1 text-sm text-slate-600">{selectedSubject?.name || "Learning area not selected"} · {mode === "ONLINE" ? "Online" : mode === "IN_PERSON" ? "In person" : "Hybrid"}</p>
+                    {needsPhysicalLocation && locationId && (
+                      <p className="mt-1 text-xs text-slate-500">Location: {selectedTutor.locations.find((location) => location.id === locationId)?.name || "Selected tutor location"}</p>
+                    )}
+                  </div>
+                  <p className="shrink-0 text-sm font-bold text-[#102A56]">{formatRate(selectedTutor.monthly_fee)}</p>
+                </div>
+                <p className="mt-3 border-t border-[#DCE8F5] pt-3 text-xs leading-5 text-slate-500">Your request goes directly to this tutor. They will review it and must accept before you can arrange lessons and proceed to payment.</p>
+              </div>
+            )}
+
+            <div className="md:col-span-2">
+              <Field
+                label={
+                  isParent
+                    ? "What does your child want to learn?"
+                    : "What do you want to learn?"
+                }
+                help="At least 10 characters"
+              >
+                <Textarea
+                  required
+                  minLength={10}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  rows={4}
+                  placeholder={
+                    isParent
+                      ? "Describe your child's learning goals, current level and the support required."
+                      : "Describe your learning goals, current level and the support you need."
+                  }
+                />
+              </Field>
+            </div>
+
+            <Field label="Preferred schedule (optional)">
+              <Input
+                value={schedule}
+                onChange={(event) => setSchedule(event.target.value)}
+                placeholder="e.g. Weekday evenings"
+              />
+            </Field>
+
+            </div>
+            )}
+
+            {(!selectedTutor || directRequestStep === 3) && (
+            <div className="flex items-end">
+              <Button
+                type="submit"
+                disabled={
+                  busy ||
+                  profileStatus !== "ready" ||
+                  selectedTutorLoading ||
+                  (!!selectedTutorId && !selectedTutor) ||
+                  !subjectId ||
+                  (selectedTutor && availableSubjects.length === 0) ||
+                  (selectedTutor && availableModes.length === 0) ||
+                  description.trim().length < 10 ||
+                  (needsPhysicalLocation &&
+                    (!locationId ||
+                      (!selectedTutor && (!stateId || !lgaId || lgasLoading))))
+                }
+              >
+                {busy
+                  ? "Submitting…"
+                  : selectedTutor
+                    ? "Send request to tutor"
+                    : "Submit request"}
+              </Button>
+            </div>
+            )}
+
+            {selectedTutor && (
+              <div className="md:col-span-2 flex items-center justify-between border-t border-slate-100 pt-4">
+                <Button type="button" variant="outline" disabled={busy || directRequestStep === 1} onClick={() => setDirectRequestStep((step) => Math.max(1, step - 1))}>
+                  Back
+                </Button>
+                {directRequestStep < 3 ? (
+                  <Button type="button" disabled={busy || (directRequestStep === 1 && !subjectId) || (directRequestStep === 2 && needsPhysicalLocation && !locationId)} onClick={() => setDirectRequestStep((step) => Math.min(3, step + 1))}>
+                    Continue <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                ) : (
+                  <div className="text-right text-xs text-slate-500">Review your details, then send your request.</div>
+                )}
+              </div>
+            )}
+          </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {checkoutPreview && (
+        <Card className="mb-6 overflow-hidden border-[#B9E5DF] shadow-[0_16px_45px_rgba(16,42,86,0.08)]">
+          <CardHeader className="bg-[#F0FBF8]">
+            <div className="flex items-start gap-3">
+              <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-[#009B8D] shadow-sm">
+                <Wallet className="h-5 w-5" />
+              </div>
+              <div>
+                <CardTitle className="text-[#102A56]">
+                  Review your payment
+                </CardTitle>
+                <p className="mt-1 text-sm leading-6 text-slate-600">
+                  Review the contract amount and Tutova platform charge before
+                  opening Paystack.
+                </p>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4 p-5">
+            {selectedBookingRequest && (
+              <div className="grid gap-3 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-2">
+                <div>
+                  <p className="text-xs text-slate-500">Tutor</p>
+                  <p className="mt-1 font-semibold text-slate-800">
+                    {(() => {
+                      const tutorId =
+                        selectedBookingRequest.assigned_tutor_id ||
+                        selectedBookingRequest.selected_tutor_id ||
+                        "";
+                      const tutor = tutorProfiles[tutorId];
+                      return (
+                        tutor?.full_name ||
+                        (tutor
+                          ? `${tutor.first_name} ${tutor.last_name}`
+                          : "Your selected tutor")
+                      );
+                    })()}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Proposed lesson</p>
+                  <p className="mt-1 font-semibold text-slate-800">
+                    {startAt && startTime
+                      ? new Date(`${startAt}T${startTime}:00+01:00`).toLocaleString("en-NG", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                          timeZone: "Africa/Lagos",
+                        })
+                      : "Select a start date and time"}{" "}
+                    · {duration} minutes
+                  </p>
+                </div>
+              </div>
+            )}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span className="text-slate-600">
+                  Tutoring contract ({contractMonths}{" "}
+                  {Number(contractMonths) === 1 ? "month" : "months"})
+                </span>
+                <span className="font-semibold text-slate-900">
+                  {money(
+                    checkoutPreview.tutoring_amount_minor,
+                    checkoutPreview.currency,
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span className="text-slate-600">Tutova platform charge (5%)</span>
+                <span className="font-semibold text-slate-900">
+                  {money(
+                    checkoutPreview.learner_fee_minor,
+                    checkoutPreview.currency,
+                  )}
+                </span>
+              </div>
+              <div className="border-t border-dashed border-slate-200 pt-3">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="font-semibold text-[#102A56]">
+                    Total amount to pay
+                  </span>
+                  <span className="text-xl font-bold tracking-tight text-[#102A56]">
+                    {money(
+                      checkoutPreview.amount_minor,
+                      checkoutPreview.currency,
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 text-xs leading-5 text-blue-900">
+              <p className="font-semibold">What happens next?</p>
+              <p className="mt-1">
+                You’ll be taken to Paystack to complete this payment securely.
+                Payment is not due at this stage. First, the tutor reviews the
+                proposed schedule and both parties accept the agreement. Only then
+                can you proceed to Paystack. A booking is marked paid only after
+                Paystack confirms the transaction.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                onClick={continueToPayment}
+                className="min-h-11 px-5"
+              >
+                Continue to secure payment{" "}
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+              <span className="text-xs text-slate-500">
+                Reference: {checkoutPreview.provider_reference}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Booking schedule is presented in a modal, without changing the booking API or validation. */}
+      {bookingRequest && selectedBookingRequest && !checkoutPreview && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[2px] sm:p-6" role="dialog" aria-modal="true" aria-labelledby="booking-request-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) { setBookingRequest(""); } }}>
+          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#009B8D]">Lesson arrangement</p>
+                <h2 id="booking-request-title" className="mt-1 text-xl font-bold text-[#102A56]">Request a lesson session</h2>
+                <p className="mt-1 text-sm text-slate-500">Choose your contract start date, duration and preferred lesson days. Your tutor can propose an alternative schedule.</p>
+              </div>
+              <button type="button" onClick={() => setBookingRequest("")} disabled={busy} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40" aria-label="Close booking form"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="overflow-y-auto px-5 py-5 sm:px-6">
+
+              <div className="mb-4 rounded-xl bg-blue-50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
+                Accepted tutoring request
+              </p>
+              <p className="mt-1 font-semibold text-blue-950">
+                {selectedBookingRequest.subject_name || "Tutoring request"}
+              </p>
+              <p className="mt-1 text-sm text-blue-800">
+                {selectedBookingRequest.tutoring_mode.replaceAll("_", " ")}
+              </p>
+            </div>
+
+            <form
+              onSubmit={createBooking}
+              className="grid gap-4 sm:grid-cols-2"
+            >
+              <Field label="Contract start date">
+                <Input
+                  type="date"
+                  required
+                  value={startAt}
+                  min={new Date(Date.now() + 86400000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
+                  onChange={(event) => setStartAt(event.target.value)}
+                />
+                {startAt && <p className="mt-1 text-xs text-slate-500">Calculated end date: {new Date(new Date(`${startAt}T00:00:00+01:00`).getTime() + Number(contractMonths) * 30 * 86400000).toLocaleDateString("en-NG", {day:"numeric",month:"long",year:"numeric",timeZone:"Africa/Lagos"})}</p>}
+              </Field>
+
+              <Field label="Contract start time">
+                <div className="grid grid-cols-[1fr_1fr_1fr] gap-2">
+                  <select
+                    aria-label="Start time hour"
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={startTimeHour}
+                    onChange={(event) => setStartTimeHour(event.target.value)}
+                  >
+                    <option value="">Hour</option>
+                    {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((hour) => (
+                      <option key={hour} value={hour}>{hour}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Start time minute"
+                    required
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={startTimeMinute}
+                    onChange={(event) => setStartTimeMinute(event.target.value)}
+                  >
+                    <option value="">Minute</option>
+                    {Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0")).map((minute) => (
+                      <option key={minute} value={minute}>{minute}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Start time AM or PM"
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={startTimePeriod}
+                    onChange={(event) => setStartTimePeriod(event.target.value as "AM" | "PM")}
+                  >
+                    <option value="AM">AM</option>
+                    <option value="PM">PM</option>
+                  </select>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Choose the hour, minutes and AM/PM (Nigeria time).
+                </p>
+              </Field>
+
+              {monthlyArrangementId ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+                  This lesson will be added to your existing tutoring contract.
+                  You will not be charged for the contract again.
+                </div>
+              ) : (
+                <Field label="Tutoring contract duration">
+                  <select
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                    value={contractMonths}
+                    onChange={(event) => setContractMonths(event.target.value)}
+                  >
+                    <option value="1">1 month</option>
+                    <option value="2">2 months</option>
+                  </select>
+                  <p className="mt-1 text-xs text-slate-500">1 month = 30 days; 2 months = 60 days. Payment is requested only after both parties accept the schedule.</p>
+                </Field>
+              )}
+
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
+                <p className="text-sm font-semibold text-[#102A56]">Preferred lesson days (suggestions for your tutor)</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["MON","TUE","WED","THU","FRI"])}>Weekdays</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPreferredLessonDays(["SAT","SUN"])}>Weekends</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setPreferredLessonDays([])}>Clear</Button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-3">
+                  {["MON","TUE","WED","THU","FRI","SAT","SUN"].map((day) => <label key={day} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><input type="checkbox" checked={preferredLessonDays.includes(day)} onChange={(event) => setPreferredLessonDays((current) => event.target.checked ? [...current, day] : current.filter((item) => item !== day))}/>{day}</label>)}
+                </div>
+                <p className="mt-2 text-xs text-slate-500">Choose one or more days. Your contract starts on the selected date; the first lesson will fall on the next selected day on or after that date.</p>
+              </div>
+
+              <Field label="Lesson duration">
+                <select
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+                  value={duration}
+                  onChange={(event) => setDuration(event.target.value)}
+                >
+                  <option value="30">30 minutes</option>
+                  <option value="60">1 hour</option>
+                  <option value="90">90 minutes</option>
+                  <option value="120">2 hours</option>
+                  <option value="180">3 hours</option>
+                  <option value="240">4 hours</option>
+                </select>
+              </Field>
+
+              <div className="sm:col-span-2">
+                <Field label="Lesson notes (optional)">
+                  <Textarea
+                    rows={3}
+                    value={lessonNotes}
+                    onChange={(event) => setLessonNotes(event.target.value)}
+                    placeholder="Add any useful information about the lesson you are requesting."
+                  />
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap items-end gap-2 sm:col-span-2">
+                <Button type="submit" disabled={busy}>
+                  {busy ? "Sending request…" : "Send booking request"}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setBookingRequest("");
+                    setStartAt("");
+                    setStartTimeHour("");
+      setStartTimeMinute("");
+      setStartTimePeriod("AM");
+                    setPreferredLessonDays(["MON", "WED", "FRI"]);
+                    setDuration("60");
+                    setContractMonths("1");
+                    setLessonNotes("");
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {meetingLinkBooking && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/55 p-4" role="dialog" aria-modal="true" aria-labelledby="meeting-link-title">

@@ -10,3 +10,9 @@
 Validation performed:
 - TypeScript/TSX syntax transpilation completed without syntax diagnostics.
 - A full Next.js typecheck/build was not run because frontend dependencies were not installed in this working environment.
+
+## Tutor onboarding reminder and request workflow update (December 2026)
+- Added an administrator action on incomplete tutor profiles to queue an onboarding completion reminder.
+- The reminder uses the existing onboarding email template and onboarding URL; delivery is handled as a FastAPI background task.
+- Requests remain sorted newest-first, and lesson bookings retain workflow-priority sorting so actionable bookings are surfaced before completed/cancelled history.
+- Existing request and lesson booking forms already use dropdown controls for their enumerated choices; the subject picker uses the browser's native suggestion dropdown to retain quick search without adding a heavier UI dependency.
