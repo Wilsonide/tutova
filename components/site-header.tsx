@@ -11,11 +11,12 @@ import {
   X,
   UserRound,
   LogOut,
+  Bell,
 } from "lucide-react";
 
 import { TutorSearch } from "./tutor-search";
 import { useAuth } from "@/components/providers";
-import { getMyTutorVerification } from "@/lib/api";
+import { api, getMyTutorVerification } from "@/lib/api";
 
 const learnerLinks = [
   {
@@ -77,6 +78,7 @@ export function SiteHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const [verificationStatus, setVerificationStatus] = useState<string | null>(
     null,
@@ -85,6 +87,30 @@ export function SiteHeader() {
   const headerRef = useRef<HTMLElement>(null);
 
   const { user, loading, signOut } = useAuth();
+
+  useEffect(() => {
+    if (loading || !user) {
+      setUnreadNotifications(0);
+      return;
+    }
+
+    let cancelled = false;
+    const loadUnreadCount = async () => {
+      try {
+        const result = await api<{ unread_count: number }>("/notifications?limit=1");
+        if (!cancelled) setUnreadNotifications(Math.max(0, result.unread_count || 0));
+      } catch {
+        // Keep the header usable if notifications are temporarily unavailable.
+      }
+    };
+
+    void loadUnreadCount();
+    const interval = window.setInterval(loadUnreadCount, 45000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [user?.id, loading]);
 
   const isTutor = user?.role === "TUTOR";
 
@@ -450,6 +476,20 @@ export function SiteHeader() {
         {/* Desktop actions */}
         <div className="hidden shrink-0 items-center gap-5 lg:flex">
           {!loading && user ? (
+            <>
+            <Link
+              href="/notifications"
+              onClick={closeNavigation}
+              aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`}
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E8EDF3] text-[#52647C] transition-colors hover:border-[#B8D5F5] hover:bg-[#F0F7FF] hover:text-[#0077E6]"
+            >
+              <Bell size={19} />
+              {unreadNotifications > 0 && (
+                <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-white ring-2 ring-white">
+                  {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                </span>
+              )}
+            </Link>
             <div className="relative">
               <button
                 type="button"
@@ -522,6 +562,7 @@ export function SiteHeader() {
                 </div>
               )}
             </div>
+            </>
           ) : !loading ? (
             <>
               <Link
@@ -571,7 +612,17 @@ export function SiteHeader() {
 
             {/* Mobile account */}
             {!loading && user && (
-              <div className="mb-5 rounded-2xl border border-[#E8EDF3] bg-[#F8FAFC] p-3">
+              <div className="mb-5 flex items-center justify-between">
+                <Link
+                  href="/notifications"
+                  onClick={closeNavigation}
+                  className="relative inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#E8EDF3] text-[#52647C]"
+                  aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`}
+                >
+                  <Bell size={20} />
+                  {unreadNotifications > 0 && <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-5 text-white">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
+                </Link>
+              <div className="flex-1 rounded-2xl border border-[#E8EDF3] bg-[#F8FAFC] p-3">
                 <button
                   type="button"
                   onClick={() => setMobileAccountOpen((open) => !open)}
@@ -627,6 +678,7 @@ export function SiteHeader() {
                     </button>
                   </div>
                 )}
+              </div>
               </div>
             )}
 

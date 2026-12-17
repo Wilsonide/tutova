@@ -47,6 +47,9 @@ type RequestRow = TutoringRequest & {
   location_name?: string | null;
   my_response?: "ACCEPTED" | "DECLINED" | null;
   selected_tutor_response?: "ACCEPTED" | "DECLINED" | null;
+  selected_tutor_status?: string | null;
+  assigned_tutor_status?: string | null;
+  tutor_name?: string | null;
 };
 
 type MatchingTutor = {
@@ -2374,8 +2377,17 @@ export default function RequestsPage() {
                                 {tutor?.full_name ||
                                   (tutor
                                     ? `${tutor.first_name} ${tutor.last_name}`
-                                    : "Loading tutor profile…")}
+                                    : request.tutor_name || "Assigned tutor")}
                               </p>
+                              {(() => {
+                                const accountStatus = request.assigned_tutor_status || request.selected_tutor_status;
+                                if (!accountStatus || accountStatus === "ACTIVE") return null;
+                                return (
+                                  <span className="mt-1 inline-flex rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold uppercase text-red-700">
+                                    Tutor {accountStatus.toLowerCase()}
+                                  </span>
+                                );
+                              })()}
                               {tutor?.monthly_fee != null && (
                                 <p className="text-xs text-slate-500">
                                   {formatRate(tutor.monthly_fee)}

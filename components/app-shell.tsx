@@ -109,6 +109,7 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const [verificationStatus, setVerificationStatus] = useState<string | null>(
     null,
@@ -126,6 +127,29 @@ export function AppShell({
       router.replace(`/login?next=${encodeURIComponent(path)}`);
     }
   }, [loading, user, router, path]);
+
+  // Keep the unread badge current using the server-provided aggregate count.
+  useEffect(() => {
+    if (loading || !user) {
+      setUnreadNotifications(0);
+      return;
+    }
+    let cancelled = false;
+    const loadUnreadCount = async () => {
+      try {
+        const result = await api<{ unread_count: number }>("/notifications?limit=1");
+        if (!cancelled) setUnreadNotifications(Math.max(0, result.unread_count || 0));
+      } catch {
+        // Notification failures must not block navigation.
+      }
+    };
+    void loadUnreadCount();
+    const interval = window.setInterval(loadUnreadCount, 45000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [user?.id, loading]);
 
   // Close mobile navigation whenever the route changes.
   useEffect(() => {
@@ -367,7 +391,11 @@ export function AppShell({
             />
 
             <span className="flex-1">{item.label}</span>
-
+            {item.href === "/notifications" && unreadNotifications > 0 && (
+              <span className="min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-white">
+                {unreadNotifications > 99 ? "99+" : unreadNotifications}
+              </span>
+            )}
             {active && <ChevronRight size={15} className="text-[#1769D2]/60" />}
           </Link>
         );

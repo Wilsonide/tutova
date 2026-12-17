@@ -251,10 +251,18 @@ type Refund = {
   created_at: string;
 };
 
+type ActiveTutorContract = {
+  contract_id: string;
+  requester_user_id: string;
+  requester_name: string;
+  period_start: string;
+  period_end: string;
+};
+
 type TutorStatusConfirmation = {
   tutor: AdminTutor;
-
   status: "SUSPENDED" | "INACTIVE";
+  activeContracts: ActiveTutorContract[];
 };
 
 const PAGE_SIZE = 10;
@@ -811,6 +819,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
     tutor: AdminTutor,
     status: UserStatus,
     reason?: string,
+    confirmActiveContracts = false,
   ) {
     if (tutor.status === status) return;
 
@@ -823,7 +832,10 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
         body: JSON.stringify({
           status,
           ...(status === "SUSPENDED" || status === "INACTIVE"
-            ? { reason: reason?.trim() }
+            ? {
+                reason: reason?.trim(),
+                confirm_active_contracts: confirmActiveContracts,
+              }
             : {}),
         }),
       });
@@ -850,15 +862,25 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
     }
   }
 
-  function requestTutorStatusChange(
+  async function requestTutorStatusChange(
     tutor: AdminTutor,
-
     status: "SUSPENDED" | "INACTIVE",
   ) {
     if (tutor.status === status) return;
 
     setStatusReason("");
-    setStatusConfirmation({ tutor, status });
+    try {
+      const result = await api<{ contracts: ActiveTutorContract[] }>(
+        `/admin/tutors/${encodeURIComponent(tutor.user_id)}/active-contracts`,
+      );
+      setStatusConfirmation({
+        tutor,
+        status,
+        activeContracts: result.contracts || [],
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not check the tutor's active contracts.");
+    }
   }
 
   async function confirmTutorStatusChange() {
@@ -873,6 +895,7 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
       statusConfirmation.tutor,
       statusConfirmation.status,
       statusReason,
+      statusConfirmation.activeContracts.length > 0,
     );
   }
 
@@ -1180,6 +1203,30 @@ export default function AdminConsole({ section }: { section: AdminSection }) {
                 : " The account will be marked as inactive."}{" "}
               You can reactivate the account later from tutor management.
             </p>
+
+            {statusConfirmation.activeContracts.length > 0 && (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm font-bold text-amber-900">
+                  This tutor has {statusConfirmation.activeContracts.length} active contract{statusConfirmation.activeContracts.length === 1 ? "" : "s"}
+                </p>
+                <p className="mt-1 text-xs leading-5 text-amber-800">
+                  The following parent(s) or learner(s) will be notified by email if you continue:
+                </p>
+                <ul className="mt-2 space-y-2">
+                  {statusConfirmation.activeContracts.map((contract) => (
+                    <li key={contract.contract_id} className="rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-950">
+                      <span className="font-semibold">{contract.requester_name}</span>
+                      <span className="block text-amber-800">
+                        Contract: {new Date(contract.period_start).toLocaleDateString()} – {new Date(contract.period_end).toLocaleDateString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs font-semibold text-amber-900">
+                  Confirm below to proceed with {statusConfirmation.status === "SUSPENDED" ? "suspension" : "deactivation"}.
+                </p>
+              </div>
+            )}
 
             <div className="mt-5">
               <label

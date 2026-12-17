@@ -94,6 +94,7 @@ export type Booking = {
   tutor_completed_at: string | null;
   learner_acknowledged_at: string | null;
   tutor_name?: string | null;
+  tutor_account_status?: string | null;
   tutor_profile_picture_url?: string | null;
   requester_name?: string | null;
   subject_name?: string | null;

@@ -101,14 +101,25 @@ export default function LessonsPage() {
                         <div className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-blue-50 text-sm font-bold text-[#1769D2]">{initials || <UserRound className="h-5 w-5" />}</div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2"><p className="font-semibold text-[#102A56]">{participantName}</p><Badge className={`border ${statusStyle(booking.status)}`}>{booking.status.replaceAll("_", " ")}</Badge></div>
+                        <div className="flex flex-wrap items-center gap-2"><p className="font-semibold text-[#102A56]">{participantName}</p><Badge className={`border ${statusStyle(booking.status)}`}>{booking.status.replaceAll("_", " ")}</Badge>{!isTutor && booking.tutor_account_status && booking.tutor_account_status !== "ACTIVE" && <Badge className="border-red-200 bg-red-50 text-red-700">Tutor {booking.tutor_account_status.toLowerCase()}</Badge>}</div>
                         <p className="mt-1 text-sm text-slate-600">{booking.subject_name || "Tutoring session"}</p>
+                        {!isTutor && booking.tutor_account_status && booking.tutor_account_status !== "ACTIVE" && (
+                          <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-5 text-red-800">
+                            This assigned tutor's account is {booking.tutor_account_status.toLowerCase()}. Tutova will contact you about the next steps for this arrangement. Please do not arrange further lessons or payments outside the platform.
+                          </p>
+                        )}
                         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-500">
                           <span className="inline-flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{new Date(booking.start_at).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}</span>
                           <span className="inline-flex items-center gap-1.5"><Clock3 className="h-3.5 w-3.5" />{booking.duration_minutes} minutes</span>
                         </div>
                         {booking.meeting_link && <a className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-[#1769D2] hover:underline" href={booking.meeting_link} target="_blank" rel="noreferrer">Open lesson link <ExternalLink className="h-3.5 w-3.5" /></a>}
-                        {booking.status === "AWAITING_LEARNER_ACKNOWLEDGEMENT" && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">Your tutor marked this lesson as completed. Review the progress report before acknowledging completion. Funds are not released until you acknowledge or the case is reviewed.</p>}
+                        {booking.status === "AWAITING_LEARNER_ACKNOWLEDGEMENT" && (
+                          <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
+                            {isTutor
+                              ? `You marked this lesson as completed. ${booking.requester_name || "The learner"} must review the progress report and acknowledge completion before your earnings are released.`
+                              : `${booking.tutor_name || "Your assigned tutor"} marked this lesson as completed. Review the progress report before acknowledging completion. Funds are not released until you acknowledge or the case is reviewed.`}
+                          </p>
+                        )}
                         {booking.status === "DISPUTED" && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs leading-5 text-red-800">This lesson is under review. Tutova will handle the dispute before any payout is released.</p>}
                       </div>
                     </div>
