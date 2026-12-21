@@ -2767,6 +2767,26 @@ export default function TutorOnboardingPage() {
     }
   }
 
+  async function resendRefereeInvitation(referee: TutorReferee) {
+    setUpdatingRefereeEmailId(referee.id);
+    try {
+      const payload = getCurrentRefereeRecords(referees).map((item) => ({
+        title: item.title ?? "Mr/Ms",
+        full_name: item.full_name,
+        email: item.email,
+        job_title: item.job_title,
+        relationship_to_tutor: item.relationship_to_tutor,
+      }));
+      const result = await api<TutorReferee[]>("/verification/tutor/referees", {
+        method: "POST", body: JSON.stringify({ referees: payload }),
+      });
+      setReferees(result);
+      toast.success(`A fresh 14-day invitation has been sent to ${referee.email}.`);
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not resend this referee invitation."));
+    } finally { setUpdatingRefereeEmailId(null); }
+  }
+
   async function refreshReferees() {
     setBusy(true);
     try {
@@ -5027,6 +5047,18 @@ export default function TutorOnboardingPage() {
                           >
                             {referee.status.replaceAll("_", " ")}
                           </span>
+                          {referee.status === "EXPIRED" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busy || updatingRefereeEmailId !== null}
+                              onClick={() => void resendRefereeInvitation(referee)}
+                            >
+                              {updatingRefereeEmailId === referee.id ? <Loader2 size={14} className="mr-1 animate-spin" /> : null}
+                              Resend invitation
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"

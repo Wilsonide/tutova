@@ -75,11 +75,16 @@ function getNotificationHref(type: string, isAdmin: boolean) {
 }
 
 export default function NotificationsPage() {
-  const { user } = useAuth();
+  const {
+    user,
+    unreadNotificationCount,
+    refreshUnreadNotificationCount,
+    decrementUnreadNotificationCount,
+    clearUnreadNotificationCount,
+  } = useAuth();
   const isAdmin = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
 
   const [items, setItems] = useState<NotificationItem[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -99,7 +104,7 @@ export default function NotificationsPage() {
       setItems((current) =>
         append ? [...current, ...response.items] : response.items,
       );
-      setUnreadCount(response.unread_count);
+      void refreshUnreadNotificationCount();
       setTotal(response.total);
     } catch (err) {
       const message =
@@ -113,10 +118,20 @@ export default function NotificationsPage() {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, []);
+  }, [refreshUnreadNotificationCount]);
 
   useEffect(() => {
     void loadNotifications();
+  }, [loadNotifications]);
+
+  useEffect(() => {
+    const refresh = () => void loadNotifications();
+    window.addEventListener("tutova:notification", refresh);
+    window.addEventListener("tutova:notifications-reconcile", refresh);
+    return () => {
+      window.removeEventListener("tutova:notification", refresh);
+      window.removeEventListener("tutova:notifications-reconcile", refresh);
+    };
   }, [loadNotifications]);
 
   async function markAsRead(notification: NotificationItem) {
@@ -135,7 +150,8 @@ export default function NotificationsPage() {
             : item,
         ),
       );
-      setUnreadCount((count) => Math.max(0, count - 1));
+      decrementUnreadNotificationCount();
+      await refreshUnreadNotificationCount();
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Could not mark notification as read.",
@@ -144,7 +160,7 @@ export default function NotificationsPage() {
   }
 
   async function markAllAsRead() {
-    if (unreadCount === 0 || markingAll) return;
+    if (unreadNotificationCount === 0 || markingAll) return;
     setMarkingAll(true);
 
     try {
@@ -153,7 +169,8 @@ export default function NotificationsPage() {
       setItems((current) =>
         current.map((item) => ({ ...item, read_at: item.read_at || readAt })),
       );
-      setUnreadCount(0);
+      clearUnreadNotificationCount();
+      await refreshUnreadNotificationCount();
       toast.success("All notifications marked as read.");
     } catch (err) {
       toast.error(
@@ -181,7 +198,7 @@ export default function NotificationsPage() {
                   Your notification centre
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {unreadCount} unread {unreadCount === 1 ? "notification" : "notifications"} · {total} total
+                  {unreadNotificationCount} unread {unreadNotificationCount === 1 ? "notification" : "notifications"} · {total} total
                 </p>
               </div>
             </div>
@@ -191,7 +208,7 @@ export default function NotificationsPage() {
               variant="outline"
               size="sm"
               onClick={markAllAsRead}
-              disabled={unreadCount === 0 || markingAll || loading}
+              disabled={unreadNotificationCount === 0 || markingAll || loading}
               className="shrink-0"
             >
               {markingAll ? (

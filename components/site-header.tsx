@@ -78,7 +78,6 @@ export function SiteHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const [verificationStatus, setVerificationStatus] = useState<string | null>(
     null,
@@ -86,31 +85,9 @@ export function SiteHeader() {
 
   const headerRef = useRef<HTMLElement>(null);
 
-  const { user, loading, signOut } = useAuth();
+  const { user, loading, signOut, unreadNotificationCount: unreadNotifications } = useAuth();
 
-  useEffect(() => {
-    if (loading || !user) {
-      setUnreadNotifications(0);
-      return;
-    }
 
-    let cancelled = false;
-    const loadUnreadCount = async () => {
-      try {
-        const result = await api<{ unread_count: number }>("/notifications?limit=1");
-        if (!cancelled) setUnreadNotifications(Math.max(0, result.unread_count || 0));
-      } catch {
-        // Keep the header usable if notifications are temporarily unavailable.
-      }
-    };
-
-    void loadUnreadCount();
-    const interval = window.setInterval(loadUnreadCount, 45000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [user?.id, loading]);
 
   const isTutor = user?.role === "TUTOR";
 
@@ -242,8 +219,6 @@ export function SiteHeader() {
     try {
       await signOut();
       closeNavigation();
-      router.push("/");
-      router.refresh();
     } catch (error) {
       console.error("Unable to sign out:", error);
     }

@@ -101,7 +101,7 @@ export function AppShell({
   title: string;
   description?: string;
 }) {
-  const { user, loading, signOut } = useAuth();
+  const { user, loading, signOut, unreadNotificationCount: unreadNotifications } = useAuth();
 
   const router = useRouter();
   const path = usePathname();
@@ -109,7 +109,6 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const [verificationStatus, setVerificationStatus] = useState<string | null>(
     null,
@@ -128,28 +127,6 @@ export function AppShell({
     }
   }, [loading, user, router, path]);
 
-  // Keep the unread badge current using the server-provided aggregate count.
-  useEffect(() => {
-    if (loading || !user) {
-      setUnreadNotifications(0);
-      return;
-    }
-    let cancelled = false;
-    const loadUnreadCount = async () => {
-      try {
-        const result = await api<{ unread_count: number }>("/notifications?limit=1");
-        if (!cancelled) setUnreadNotifications(Math.max(0, result.unread_count || 0));
-      } catch {
-        // Notification failures must not block navigation.
-      }
-    };
-    void loadUnreadCount();
-    const interval = window.setInterval(loadUnreadCount, 45000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [user?.id, loading]);
 
   // Close mobile navigation whenever the route changes.
   useEffect(() => {
@@ -342,9 +319,6 @@ export function AppShell({
       await signOut();
 
       setMobileOpen(false);
-
-      router.replace("/");
-      router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not log out");
 
